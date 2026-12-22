@@ -1,0 +1,51 @@
+# Velox
+
+Velox is a read-only edge telemetry laboratory for validating canonical observations, bounded interprocess communication, isolated rules and local evidence handling. Run it on a Linux development machine without connecting to a vehicle.
+
+## Features
+
+- Validate a canonical signal registry and export deterministic build artifacts.
+- Replay finite synthetic observations into POSIX shared memory with independent consumers.
+- Evaluate observational WebAssembly (Wasm) rules under fuel, memory and epoch limits.
+- Exercise guarded telemetry transport, Zstandard (Zstd) batches, and bounded local persistence.
+- Verify signed offline release evidence without installing software or changing a vehicle's state.
+
+The laboratory does not implement vehicle control, safety-rated execution, a production update installer or regulatory approval. All signal examples are synthetic.
+
+## Quick start
+
+Use Linux x86-64, Rust 1.100.1, a C compiler, Bash and Python 3.11 or later. The first dependency download and compilation may take several minutes.
+
+From the repository root, download the locked dependencies, run the local replay and check its outputs:
+
+```bash
+cargo fetch --locked
+scripts/run-local-lab.sh ./lab-output
+python3 scripts/verify_lab_outputs.py ./lab-output
+```
+
+Use a new output directory for every run. The verification command reports four published observations and five independent consumer roles. Values that expire before inspection appear as stale and null, not as fresh readings.
+
+Run the workspace and evidence-tool tests:
+
+```bash
+cargo test --locked --offline --workspace
+python3 -m unittest discover -s scripts/tests -v
+```
+
+The default workspace does not require an installed Zenoh-pico library. Use the [native transport verification guide](docs/validation.md#native-zenoh-pico) to exercise the actual C FFI.
+
+## Documentation
+
+- [Architecture and data flow](docs/architecture.md)
+- [Observation and artifact contracts](docs/contracts.md)
+- [Verification and benchmark results](docs/validation.md)
+- [Local deployment profiles](docs/deployment.md)
+- [Security boundaries and known gaps](docs/security.md)
+- [Third-party dependencies and licensing](THIRD_PARTY.md)
+
+The [changelog](CHANGELOG.md) tracks changes to the laboratory. Review open issues or submit proposed changes through the repository's normal review process.
+
+## License
+
+No project-wide redistribution license has been selected. Third-party components retain their respective licenses; see [third-party notices](THIRD_PARTY.md).
