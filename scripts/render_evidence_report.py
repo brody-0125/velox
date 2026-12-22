@@ -20,7 +20,16 @@ DICT_INPUTS = ("training_seed", "holdout_seed", "training_batches", "holdout_bat
 CSS = """body{font:1rem/1.6 system-ui,sans-serif;max-width:76rem;margin:auto;padding:1rem;color:#172333;background:#fff}
 h1,h2{line-height:1.25} .table{overflow-x:auto} table{width:100%;border-collapse:collapse;margin:0 0 1rem}
 th,td{border-bottom:1px solid #abb7c4;padding:.35rem .6rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-th{background:#edf2f8} caption{text-align:left;font-weight:700;padding:.5rem 0}"""
+th{background:#edf2f8} caption{text-align:left;font-weight:700;padding:.5rem 0}
+.chart{border:1px solid #77899c;border-radius:.35rem;margin:1rem 0;padding:.8rem}
+.chart figcaption,.chart-case{font-weight:700}
+.chart p{margin:.45rem 0}
+.chart-scale{display:flex;justify-content:space-between;gap:.5rem;border-bottom:2px solid #77899c}
+.chart dl{margin:.65rem 0}.chart dt{margin-top:.6rem}
+.chart dd{margin:0 0 .35rem}.chart-label{display:flex;justify-content:space-between;flex-wrap:wrap;gap:0 .5rem}
+.chart-label span{overflow-wrap:anywhere}.chart-track{display:block;background:#e6edf4;border-left:2px solid #586b7d}
+.chart-bar{display:block;height:.65rem;background:#174973}
+.chart-series-1{background:#8b370a}"""
 
 
 def data(root, name):
@@ -186,6 +195,69 @@ def finding_changes(before, current, has_baseline):
     return (sorted(latest - earlier), sorted(earlier - latest)), None
 
 
+def by_level(doc):
+    return {
+        row["level"]: row for row in map(mapping, sequence(mapping(doc.get("dictionary")).get("levels"), 4))
+        if type(row.get("level")) is int
+    }
+
+
+def performance_charts(coverage, bench, baseline):
+    """Use observed values only and keep per-metric scales separate."""
+    charts = []
+    measured = mapping(coverage.get("benchmarks"))
+    if coverage.get("mode") != "full" or not (measured.get("status") == "MEASURED" or (
+        measured.get("status") == "ERROR" and measured.get("partial_artifact") is True
+    )):
+        return charts
+
+    def add(title, unit, series, cases):
+        rows = [(label, tuple(map(number, row))) for label, row in cases]
+        rows = [(label, row) for label, row in rows if len(row) == len(series) and None not in row]
+        maximum = max((value for _, row in rows for value in row), default=0)
+        if rows and maximum > 0:
+            charts.append((title, unit, series, rows, maximum))
+
+    ring = mapping(mapping(bench.get("ring")).get("conditions"))
+    levels = by_level(bench)
+    add("Current ring latency", "ns", ("p95", "p99"), (
+        (name, (mapping(ring.get(name)).get("p95_ns"), mapping(ring.get(name)).get("p99_ns")))
+        for name in RING[:-1]
+    ))
+    add("Current ring throughput", "operations/s", ("Current",), (
+        (name, (mapping(ring.get(name)).get("operations_per_second"),)) for name in RING[:-1]
+    ))
+    for fields, title, unit in (
+        (("baseline_compressed_bytes", "dict_compressed_bytes"), "Within-run dictionary size", "bytes"),
+        (("baseline_compress_ns", "dict_compress_ns"), "Within-run dictionary compression time", "ns"),
+    ):
+        add(title, unit, ("No dictionary", "With dictionary"), (
+            (f"Level {level}", tuple(levels.get(level, {}).get(field) for field in fields)) for level in (1, 2, 3)
+        ))
+
+    if baseline:
+        old, past, _ = baseline
+        pairs = ("AS-IS", "TO-BE")
+        if performance_eligible(old, coverage, past, bench, "ring")[0]:
+            before = mapping(mapping(past.get("ring")).get("conditions"))
+            for field, title, unit in (
+                ("p95_ns", "Historical ring p95", "ns"),
+                ("p99_ns", "Historical ring p99", "ns"),
+                ("operations_per_second", "Historical ring throughput", "operations/s"),
+            ):
+                add(title, unit, pairs, ((name, (mapping(before[name]).get(field), mapping(ring[name]).get(field)))
+                                         for name in RING[:-1]))
+        if performance_eligible(old, coverage, past, bench, "dictionary")[0]:
+            before = by_level(past)
+            for field, title, unit in (
+                ("dict_compressed_bytes", "Historical dictionary size (with dictionary)", "bytes"),
+                ("dict_compress_ns", "Historical compression time (with dictionary)", "ns"),
+            ):
+                add(title, unit, pairs, ((f"Level {level}", (before[level].get(field), levels[level].get(field)))
+                                         for level in (1, 2, 3)))
+    return charts
+
+
 def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha):
     sections = []
     def para(title, *body):
@@ -288,8 +360,6 @@ def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha)
                 ("Produced", "produced"), ("Capacity", "capacity"), ("First retained", "first_retained_value"),
                 ("Reported overruns", "reported_overruns"))))
 
-    by_level = lambda doc: {mapping(item).get("level"): mapping(item) for item in sequence(
-        mapping(doc.get("dictionary")).get("levels"), 4) if type(mapping(item).get("level")) is int}
     now_levels = by_level(bench)
     within = []
     for level in (1, 2, 3):
@@ -338,7 +408,32 @@ def md_text(raw):
     return re.sub(r"([\\|*\x60_\[\]()!#~])", r"\\\1", value)
 
 
-def write_report(root, sections):
+def charts_html(charts):
+    """Render labels as text; only bounded, normalized numbers affect widths."""
+    def label(value, unit):
+        return f"{value:,d} {unit}" if type(value) is int else f"{value!r} {unit}"
+
+    html = ["<h2>Performance graphs</h2>",
+            "<p>Each panel has a separate zero-based scale and exact value labels. Bar length shows magnitude, not improvement. "
+            "The evidence tables provide a text alternative. Missing, non-finite and all-zero series are not plotted.</p>"]
+    for i, (title, unit, series, rows, maximum) in enumerate(charts):
+        html += [f'<figure class="chart" aria-labelledby="graph-title-{i}" aria-describedby="graph-scale-{i}">',
+                 f'<figcaption id="graph-title-{i}">{escape(title)}</figcaption>',
+                 f'<p class="chart-scale" id="graph-scale-{i}"><span>0 {escape(unit)}</span>'
+                 f'<span>{escape(label(maximum, unit))}</span></p>', "<dl>"]
+        for case, observed in rows:
+            html.append(f'<dt class="chart-case">{escape(case)}</dt>')
+            for index, (name, value) in enumerate(zip(series, observed, strict=True)):
+                normalized = min(100.0, max(0.0, value / maximum * 100))
+                html.append(f'<dd><span class="chart-label"><span>{escape(name)}</span>'
+                            f'<span>{escape(label(value, unit))}</span></span>'
+                            f'<span class="chart-track" aria-hidden="true"><span class="chart-bar chart-series-{index}" '
+                            f'style="width:{normalized:.4f}%"></span></span></dd>')
+        html.append("</dl></figure>")
+    return html
+
+
+def write_report(root, sections, charts=()):
     md = ["# Evidence CI report", ""]
     html = ['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
             "<title>Evidence CI report</title>", f"<style>{CSS}</style></head><body><main><h1>Evidence CI report</h1>"]
@@ -364,6 +459,9 @@ def write_report(root, sections):
             html.append("<tr>" + "".join(f"<td>{enc(c)}</td>" for c in row) + "</tr>")
         md.append("")
         html.append("</tbody></table></div>")
+    if charts:
+        md += ["## Performance graphs", "", "Open report.html to see graphs. The tables above contain the same observed measurements.", ""]
+        html.extend(charts_html(charts))
     html.append("</main></body></html>")
     for name, content in (("report.md", "\n".join(md)), ("report.html", "\n".join(html) + "\n")):
         raw = content.encode("utf-8")
@@ -386,7 +484,8 @@ def main(root):
     if not verified:
         inv, bench = {}, {}
     baseline, reason = acquire(current.get("mode") if verified else None, expected)
-    write_report(root, compose(current, inv, bench, baseline, reason, expected))
+    write_report(root, compose(current, inv, bench, baseline, reason, expected),
+                 performance_charts(current, bench, baseline))
 
 
 if __name__ == "__main__":

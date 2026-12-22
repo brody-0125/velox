@@ -106,6 +106,9 @@ class ReportTests(unittest.TestCase):
             self.assertIn("Retained", html)
             self.assertIn("ERROR", html)
             self.assertIn("Within-run dictionary control", md)
+            self.assertIn("Performance graphs", html)
+            self.assertIn("Current ring throughput", html)
+            self.assertNotIn("Historical ring p95", html)
             self.assertIn("No historical delta", md)
 
     def test_rustsec_prior_current_requires_same_complete_snapshot(self):
@@ -140,6 +143,45 @@ class ReportTests(unittest.TestCase):
         diff, reason = report.finding_changes(prior["rustsec"], clean, True)
         self.assertIsNone(reason)
         self.assertEqual((len(diff[0]), len(diff[1])), (0, 1))
+
+    def test_graphs_preserve_workload_units_and_history_gates(self):
+        c, raw = fixture(NEW), measurements()
+        titles = lambda graphs: [graph[0] for graph in graphs]
+        actual = report.performance_charts(c, raw, None)
+        self.assertEqual(titles(actual), ["Current ring latency", "Current ring throughput",
+                                         "Within-run dictionary size", "Within-run dictionary compression time"])
+        self.assertEqual([x[1] for x in actual], ["ns", "operations/s", "bytes", "ns"])
+        self.assertEqual(len(report.performance_charts(c, raw, (fixture(OLD), measurements(), 42))), 9)
+        different = fixture(OLD)
+        different["checkout"]["runner"]["ImageVersion"] = "different"
+        self.assertEqual(titles(report.performance_charts(c, raw, (different, measurements(), 42))), titles(actual))
+        self.assertEqual(report.performance_charts(c | {"mode": "smoke"}, raw, None), [])
+        self.assertEqual(report.performance_charts(c, {}, None), [])
+        failed = c | {"benchmarks": {"status": "ERROR"}}
+        self.assertEqual(report.performance_charts(failed, raw, None), [])
+        partial = c | {"benchmarks": {"status": "ERROR", "partial_artifact": True}}
+        self.assertEqual(len(report.performance_charts(partial, {"ring": raw["ring"]}, None)), 2)
+
+    def test_graphs_skip_invalid_and_all_zero_values_and_escape_html(self):
+        c, raw = fixture(NEW), measurements()
+        for row in raw["ring"]["conditions"].values():
+            row.update(operations_per_second=0, p95_ns=0, p99_ns=0)
+        for row in raw["dictionary"]["levels"]:
+            row.update(baseline_compressed_bytes=-1, baseline_compress_ns=None)
+        self.assertEqual(report.performance_charts(c, raw, None), [])
+        raw["dictionary"]["levels"][0].update(baseline_compressed_bytes=0, dict_compressed_bytes=10)
+        graph, = report.performance_charts(c, raw, None)
+        self.assertEqual(graph[3], [("Level 1", (0, 10))])
+        injected = ("<script>alert(1)</script>", "bytes", ("No dictionary", "With dictionary"), graph[3], graph[4])
+        html = "\n".join(report.charts_html([injected]))
+        self.assertNotIn("<script>", html)
+        self.assertIn("&lt;script&gt;", html)
+        self.assertIn('aria-labelledby="graph-title-0"', html)
+        self.assertIn('aria-describedby="graph-scale-0"', html)
+        self.assertIn('aria-hidden="true"', html)
+        self.assertIn('width:0.0000%', html)
+        self.assertIn('width:100.0000%', html)
+        self.assertIn("10 bytes", html)
 
     def test_zero_and_missing_measurements(self):
         self.assertEqual(report.delta(0, 2), "Not applicable (baseline is zero)")
