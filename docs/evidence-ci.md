@@ -1,0 +1,21 @@
+# Advisory lab evidence
+
+[Lab evidence (advisory)](../.github/workflows/evidence-ci.yml) collects evidence for the checked-out commit from public-safe synthetic repository fixtures. It does not replace regular PR verification or the manually collected offline evidence bundle. Do not configure this path-filtered workflow as a required check. It never publishes a release, deploys software, or advances a rollout.
+
+| Trigger | Work |
+| --- | --- |
+| PR to `main` that changes evidence tooling or fixtures | Bounded synthetic canary and Python tests. No scanner, Rust build, or benchmark. A normal code-only PR still runs just regular verification. |
+| Push to `main` that changes the lockfile, a Cargo manifest, or evidence inputs | Synthetic contract check, lockfile inventory, and RustSec advisory scan. Ordinary source-only changes do not schedule this scan. |
+| Weekly at Saturday 19:23 UTC (Sunday 04:23 Korea time), or manual dispatch on the default branch | The same checks plus the existing local ring and synthetic dictionary benchmarks. Schedules use the default branch and GitHub may delay them. |
+
+The path list is deliberately narrow on pull requests so lockfile edits do not start a second security job on every dependency PR. The merge-time scan covers declared dependency changes; the weekly run refreshes RustSec even when the repository has not changed. Use a manual run for a release-evidence review or to refresh after a dependency advisory.
+
+## Read the artifacts
+
+Download the run's evidence artifact within seven days. `coverage.json` records the event and actual checkout SHA, runner image metadata, the lockfile SHA-256, and a catalog of hashed, committed lab inputs. The input index contains only public-safe references, not a copy of a private specification. The separately versioned `lab_contract_coverage` rows track stable `LAB-EV` IDs, their lab purposes, committed references, and local status. A row can be `PASS`, `PARTIAL`, `NOT_RUN`, or `EXTERNAL_REVIEW`. No row promotes itself to target-level evidence or gives release approval. A synthetic positive fixture and an incomplete fixture exercise the canary's review and hold outcomes. The overall release decision remains `HOLD`; hardware-in-the-loop testing is `NOT_RUN`.
+
+On main, scheduled, and manual runs, the inventory describes the Cargo lockfile. It is not an SBOM, an installed-runtime inventory, or a dependency risk assessment. SBOM generation is deferred and explicitly marked `NOT_RUN`. The workflow checks the [official cargo-audit v0.22.0 binary digest](https://github.com/RustSec/rustsec/releases/expanded_assets/cargo-audit/v0.22.0) and records the exact [RustSec advisory database](https://github.com/RustSec/advisory-db) commit used with `--no-fetch`. `FINDINGS` includes reported warnings as well as vulnerabilities. `NO_FINDINGS` is specific to that tool, lockfile, and database snapshot. `ERROR` means the scan was not completed or was unusable; `NOT_RUN` means it was not selected or did not start. Findings list the exact locked package and version, the warning category or vulnerability kind, and the advisory ID if one exists. The report includes totals, up to 25 rows per category (vulnerability or warning), and the number of omitted rows. It does not include raw scanner links or advisory prose. Findings are advisory; collection errors fail this workflow without blocking a merge via branch protection.
+
+The full run saves measurements from the existing in-process ring and synthetic dictionary benchmarks. The outputs are advisory runner observations, not a regression threshold, target timing check, or safety qualification. Compare only similar runner images, compilers, and workloads. Partial structured artifacts are retained after step failures when available. Unfiltered logs, binary dictionaries, private specifications, and raw telemetry are not uploaded; canceled or hard-timed-out jobs may not reach the upload step.
+
+See GitHub's [event and schedule rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) and [path-filter rules](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore).
