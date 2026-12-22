@@ -1,0 +1,208 @@
+name: Rust compiler cache experiment
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/compiler-cache-experiment.yml'
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: '1.100.1'
+  CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
+  CARGO_INCREMENTAL: '0'
+  SCCACHE_CACHE_SIZE: 768M
+
+jobs:
+  select-trial:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+    steps:
+      - name: Check out the event commit
+        if: github.event.action == 'synchronize'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Run only for experiment changes
+        id: select
+        env:
+          ACTION: ${{ github.event.action }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        shell: bash
+        run: |
+          if [[ "$ACTION" != synchronize ]]; then
+            printf 'run=true\n' >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          if [[ ! "$BEFORE" =~ ^[0-9a-f]{40}$ || ! "$AFTER" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Could not identify the previous and current PR head SHAs.' >&2
+            exit 1
+          fi
+          if ! git cat-file -e "$BEFORE^{commit}" || ! git cat-file -e "$AFTER^{commit}"; then
+            echo 'Cannot compare the old and new head: at least one commit is missing from the full checkout.' >&2
+            exit 1
+          fi
+          changes="$(git diff --name-only "$BEFORE" "$AFTER" -- .github/workflows/compiler-cache-experiment.yml)"
+          if [[ -n "$changes" ]]; then
+            printf 'run=true\n' >> "$GITHUB_OUTPUT"
+          else
+            echo 'No compiler-cache workflow change in this update; trial skipped.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+  no-cache:
+    needs: select-trial
+    if: needs.select-trial.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ARM: no-cache
+    outputs:
+      match: ${{ steps.prepare.outputs.match }}
+    steps: &arm
+      - name: Check out the event commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Verify and record checkout provenance
+        run: python3 .github/scripts/verify_ci_checkout.py
+      - name: Install formatting and linting tools
+        run: rustup component add --toolchain 1.100.1 rustfmt clippy
+      - name: Prepare empty dependency, build and cache directories
+        id: prepare
+        shell: bash
+        run: |
+          if [[ ! "${ImageOS:-}" =~ ^[a-zA-Z0-9._-]+$ || ! "${ImageVersion:-}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo 'The runner did not report a usable image version.' >&2
+            exit 1
+          fi
+          fingerprint="$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$RUNNER_OS:$RUNNER_ARCH:$ImageOS:$ImageVersion"
+          if [[ "$ARM" == warm-compiler-cache && ( "$fingerprint" != "$BASELINE_MATCH" || "$fingerprint" != "$COLD_MATCH" ) ]]; then
+            echo 'Incomparable run: baseline, cold, and warm must use the same SHA, runner image, and attempt.' >&2
+            exit 1
+          fi
+          cargo_home="$RUNNER_TEMP/velox-compiler-study-cargo"
+          target="$RUNNER_TEMP/velox-compiler-study-target"
+          cache="$RUNNER_TEMP/velox-compiler-study-sccache"
+          mkdir -- "$cargo_home" "$target" "$cache"
+          printf 'CARGO_HOME=%s\nCARGO_TARGET_DIR=%s\nSCCACHE_DIR=%s\n' "$cargo_home" "$target" "$cache" >> "$GITHUB_ENV"
+          printf 'match=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
+          printf '### Compiler cache experiment: %s\n\n- Run attempt: %s\n' "$ARM" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+      - name: Look up cold compiler key or restore warm compiler cache
+        id: restore
+        if: env.ARM != 'no-cache'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: velox-compiler-study-sccache-0.12.0-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-end
+          lookup-only: ${{ env.ARM == 'cold-compiler-cache' }}
+      - name: Record and verify cache result
+        env:
+          CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+          MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
+        shell: bash
+        run: |
+          state=disabled
+          if [[ "$ARM" != no-cache ]]; then
+            state=miss
+            if [[ "$CACHE_HIT" == true ]]; then
+              state=exact-hit
+            elif [[ -n "$MATCHED_KEY" ]]; then
+              state=unexpected-partial-hit
+            fi
+          fi
+          printf -- '- Cache result: %s\n' "$state" >> "$GITHUB_STEP_SUMMARY"
+          case "$ARM:$state" in
+            no-cache:disabled|cold-compiler-cache:miss|warm-compiler-cache:exact-hit) ;;
+            *) echo 'Cache outcome does not match the experiment arm; discard this run.' >&2; exit 1 ;;
+          esac
+      - name: Fetch locked Rust dependencies
+        run: cargo fetch --locked
+      - name: Install and start pinned local sccache
+        if: env.ARM != 'no-cache'
+        shell: bash
+        run: |
+          bundle=sccache-v0.12.0-x86_64-unknown-linux-musl
+          install_dir="$(mktemp -d "$RUNNER_TEMP/velox-sccache-bin.XXXXXXXX")"
+          curl --fail --location --silent --show-error --retry 2 --retry-max-time 60 --max-time 45 \
+            --output "$install_dir/$bundle.tar.gz" \
+            "https://github.com/mozilla/sccache/releases/download/v0.12.0/$bundle.tar.gz"
+          printf '%s  %s\n' b0e89ead6899224a4ba2b90e9073bf1ce036d95bab30f3dc33c1e1468bc4ad44 \
+            "$install_dir/$bundle.tar.gz" | sha256sum --check --status
+          tar -xzf "$install_dir/$bundle.tar.gz" -C "$install_dir" --strip-components=1 "$bundle/sccache"
+          wrapper="$install_dir/sccache"
+          test "$("$wrapper" --version)" = 'sccache 0.12.0'
+          : > "$install_dir/config.toml"
+          export SCCACHE_CONF="$install_dir/config.toml"
+          export SCCACHE_SERVER_UDS="$install_dir/server.sock"
+          timeout 20s "$wrapper" --start-server
+          timeout 20s "$wrapper" --zero-stats
+          printf 'RUSTC_WRAPPER=%s\nSCCACHE_CONF=%s\nSCCACHE_SERVER_UDS=%s\n' \
+            "$wrapper" "$SCCACHE_CONF" "$SCCACHE_SERVER_UDS" >> "$GITHUB_ENV"
+          printf -- '- Compiler cache tool: sccache 0.12.0\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+      - name: Run Clippy
+        run: cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+      - name: Run Rust workspace tests
+        run: cargo test --locked --offline --workspace
+      - name: Run golden differential tests
+        run: python3 tests/diff/run_phase3_diff.py
+      - name: Run Python tests
+        run: python3 -m unittest discover -s scripts/tests -v
+      - name: Run local lab replay
+        run: scripts/run-local-lab.sh "$RUNNER_TEMP/velox-lab"
+      - name: Verify local lab outputs
+        run: python3 scripts/verify_lab_outputs.py "$RUNNER_TEMP/velox-lab"
+      - name: AOT-only process evidence
+        run: |
+          cargo run --locked --offline -p velox-runtime --example build_lab_aot -- "$RUNNER_TEMP/velox-aot"
+          VELOX_RUNTIME_AOT_FIXTURE="$RUNNER_TEMP/velox-aot" cargo test --locked --offline -p velox-runtime --no-default-features --features aot --test aot_runtime -- --ignored
+          cargo tree --locked --offline -p velox-runtime --no-default-features --features aot -e normal > "$RUNNER_TEMP/aot-deps.txt"
+          ! grep -E 'cranelift-codegen|wasmtime-internal-cranelift' "$RUNNER_TEMP/aot-deps.txt"
+      - name: Verify compiler statistics and record cache size
+        if: env.ARM != 'no-cache'
+        shell: bash
+        run: |
+          stats="$RUNNER_TEMP/velox-sccache-stats.json"
+          timeout 20s "$RUSTC_WRAPPER" --show-stats --stats-format=json > "$stats"
+          timeout 20s "$RUSTC_WRAPPER" --stop-server >/dev/null
+          bytes="$(du -sb -- "$SCCACHE_DIR" | cut -f1)"
+          printf -- '- Local compiler cache tree size: %s bytes\n' "$bytes" >> "$GITHUB_STEP_SUMMARY"
+          if (( bytes == 0 || bytes > 1073741824 )); then
+            echo 'Compiler cache did not satisfy the 1 GiB archive-input limit.' >&2
+            exit 1
+          fi
+          python3 .github/scripts/report_compiler_cache.py "$ARM" "$stats" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save cold compiler cache
+        if: env.ARM == 'cold-compiler-cache'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.restore.outputs.cache-primary-key }}
+  cold-compiler-cache:
+    needs: select-trial
+    if: needs.select-trial.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ARM: cold-compiler-cache
+    outputs:
+      match: ${{ steps.prepare.outputs.match }}
+    steps: *arm
+  warm-compiler-cache:
+    needs: [no-cache, cold-compiler-cache]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ARM: warm-compiler-cache
+      BASELINE_MATCH: ${{ needs.no-cache.outputs.match }}
+      COLD_MATCH: ${{ needs.cold-compiler-cache.outputs.match }}
+    steps: *arm
