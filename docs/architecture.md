@@ -44,11 +44,11 @@ The single producer, multiple reader (SPMR) ring lets consumers progress indepen
 
 ## Interprocess communication
 
-The logical frame is 64 bytes, aligned to 64 bytes. The shared slot is larger because it stores a version and atomic words. Revision 3 uses an odd/even version check to reject torn snapshots.
+The logical frame is 64 bytes, aligned to 64 bytes. The shared slot is larger because it stores a version and atomic words. The POSIX ring uses an odd/even version check to reject torn snapshots. Revision 4 aligns payload slots to a page boundary.
 
 Single producer, single consumer (SPSC) mode rejects the newest write when full. SPMR mode overwrites the oldest retained entry so a slow reader cannot block the producer. A reader reports its cumulative overrun delta on successful delivery. Its process-local last-reported value does not survive reader restart.
 
-Separate open file description (OFD) locks coordinate cooperating Linux processes. A producer can reopen the existing generation after exiting. No consumer can acquire a duplicate slot lease through the API. The current mapping remains read/write at the page level and assumes the same owner controls all processes.
+Separate open file description (OFD) locks coordinate cooperating Linux processes. A producer can resume the existing generation or explicitly start a new generation without replacing the object. After a generation change, each consumer must rebind before reading again. No consumer can acquire a duplicate slot lease through the API. Consumers map the payload read-only and the shared control page read/write. This protects the adapter's payload mapping, not the object from other descriptors opened by the same owner. All processes must cooperate. See [POSIX payload permissions](posix-payload-permissions.md) for the revision 5 migration, loss counters, and test boundaries.
 
 ## Observation quality and time
 
