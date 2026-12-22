@@ -258,13 +258,35 @@ mod tests {
         )
         .is_err());
         assert!(Adapter::load(&C.replace("signal_id: 102", "signal_id: 101"), O).is_err());
-        assert!(Adapter::load(
-            C,
-            &O.replace(
-                "signal_registry_version: \"1.0\"",
-                "signal_registry_version: \"2.0\""
-            )
-        )
-        .is_err());
+    }
+
+    #[test]
+    fn registry_and_overlay_versions_match_and_wheel_speeds_remain_unmapped() {
+        let a = Adapter::load(C, O).unwrap();
+        let mut old: Value = serde_yaml::from_str(C).unwrap();
+        old["signal_registry_version"] = serde_json::json!("1.0");
+        old["signals"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|signal| signal["signal_id"].as_u64().unwrap() <= 105);
+        let old_c = serde_yaml::to_string(&old).unwrap();
+        let old_o = O.replace(
+            "signal_registry_version: \"1.1\"",
+            "signal_registry_version: \"1.0\"",
+        );
+        let old_a = Adapter::load(&old_c, &old_o).unwrap();
+        for id in [101, 102] {
+            let f = frame(id, 1.0, 0);
+            assert_eq!(
+                old_a.project(&f, 1000, 0).unwrap(),
+                a.project(&f, 1000, 0).unwrap()
+            );
+        }
+        for id in 105..=108 {
+            assert_eq!(a.project(&frame(id, 10.0, 0), 1000, 0).unwrap(), None);
+        }
+        for (c, o) in [(C, old_o.as_str()), (old_c.as_str(), O)] {
+            assert!(matches!(Adapter::load(c, o), Err(Error::InvalidOverlay)));
+        }
     }
 }
