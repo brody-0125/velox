@@ -1,8 +1,8 @@
 use crate::{FrameError, TracedCanonicalFrame};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub const MAX_CONSUMERS: usize = 8;
-/// Revision 4 starts POSIX payload slots at a page boundary.
-pub const SHM_MAGIC_SPMR: u64 = 0x564c_5853_504d_5234;
+/// Revision 5 adds generation and rebind state to the POSIX control page.
+pub const SHM_MAGIC_SPMR: u64 = 0x564c_5853_504d_5235;
 pub const MAX_CAPACITY: usize = 1 << 18;
 #[repr(usize)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,7 @@ pub enum RingError {
     LeaseHeld,
     WrongRole,
     SequenceExhausted,
+    RebindRequired { previous: u64, current: u64 },
     CorruptFrame(FrameError),
     InvalidLayout,
     Io(std::io::Error),
@@ -56,6 +57,20 @@ pub(crate) struct Header {
     pub(crate) head: Padded,
     pub(crate) tails: [Padded; MAX_CONSUMERS],
     pub(crate) drops: [Padded; MAX_CONSUMERS],
+    pub(crate) generation: AtomicU64,
+    pub(crate) generation_start: [AtomicU64; 2],
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) bindings: [Binding; MAX_CONSUMERS],
+}
+// A single consumer lease owns this record. pending_generation publishes a
+// redo record before any durable cursor field is changed.
+#[repr(C)]
+pub(crate) struct Binding {
+    pub(crate) generation: AtomicU64,
+    pub(crate) discarded: AtomicU64,
+    pub(crate) pending_generation: AtomicU64,
+    pub(crate) pending_tail: AtomicU64,
+    pub(crate) pending_discarded: AtomicU64,
 }
 impl Header {
     pub(crate) fn new(cap: usize, layout_bytes: usize, overwrite: bool) -> Self {
@@ -67,6 +82,15 @@ impl Header {
             head: Padded::new(),
             tails: std::array::from_fn(|_| Padded::new()),
             drops: std::array::from_fn(|_| Padded::new()),
+            generation: AtomicU64::new(0),
+            generation_start: [const { AtomicU64::new(0) }; 2],
+            bindings: std::array::from_fn(|_| Binding {
+                generation: AtomicU64::new(0),
+                discarded: AtomicU64::new(0),
+                pending_generation: AtomicU64::new(0),
+                pending_tail: AtomicU64::new(0),
+                pending_discarded: AtomicU64::new(0),
+            }),
         }
     }
 }
