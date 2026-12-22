@@ -16,6 +16,30 @@ SHA = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 STAGES = ("checkout", "synthetic_canary", "lockfile_inventory", "rustsec", "benchmarks", "hil", "sbom")
 RING = ("frame_construction_only", "spsc_one_reader", "spmr_one_reader", "spmr_four_readers", "spmr_stalled_reader")
+STAGE_CHECKS = {
+    "checkout": "The collector checks the actual Git HEAD against the Actions event SHA and records the lockfile hash.",
+    "synthetic_canary": "The gate evaluates a complete synthetic fixture and an incomplete fixture; neither may update the rollout matrix.",
+    "lockfile_inventory": "The collector lists the packages and versions recorded in Cargo.lock for this commit.",
+    "rustsec": "The pinned cargo-audit binary scans the locked package versions against the recorded advisory snapshot.",
+    "benchmarks": "The full run measures the local ring observation loop and synthetic dictionary compression.",
+    "hil": "Target and hardware-in-the-loop (HIL) measurements come from a separate run on target hardware. Hosted CI does not collect them.",
+    "sbom": "The collector does not produce a software bill of materials tied to a built image or binary.",
+}
+CONTRACT_CHECKS = {
+    "LAB-EV-001": "The complete fixture must return ELIGIBLE_FOR_REVIEW; the incomplete fixture must return HOLD. Both leave the matrix unchanged.",
+    "LAB-EV-002": "The package inventory must match the event commit's lockfile digest. It does not establish which components ship in a binary or image.",
+    "LAB-EV-003": "The scan reports vulnerabilities and advisory warnings for the locked versions. Findings require review; a collection error means no usable scan.",
+    "LAB-EV-004": "The full run observes the ring and dictionary locally. PARTIAL here limits the scope to a host; it does not mean the successful run missed data.",
+    "LAB-EV-005": "Target tests, including HIL, are reviewed outside this hosted workflow. An example report is a template, not a hardware result.",
+    "LAB-EV-006": "Product component inventory is unimplemented here. A lockfile inventory does not qualify as an SBOM for a built product.",
+}
+RING_CHECKS = {
+    "frame_construction_only": "Construct one frame without pushing or reading the ring. This isolates the cost of frame creation.",
+    "spsc_one_reader": "Construct a frame, push it to the single-producer/single-consumer ring, and read it back once.",
+    "spmr_one_reader": "Use the single-producer/multiple-reader ring with one registered reader; push and read one frame each cycle.",
+    "spmr_four_readers": "Push one frame, then read and assert it in four registered slots in sequence. This is not four concurrent readers.",
+    "spmr_stalled_reader": "Write repeatedly without reading, then poll once to check the oldest retained value and reader-reported losses.",
+}
 DICT_INPUTS = ("training_seed", "holdout_seed", "training_batches", "holdout_batches", "input_bytes")
 CSS = """body{font:1rem/1.6 system-ui,sans-serif;max-width:76rem;margin:auto;padding:1rem;color:#172333;background:#fff}
 h1,h2{line-height:1.25} .table{overflow-x:auto} table{width:100%;border-collapse:collapse;margin:0 0 1rem}
@@ -272,7 +296,8 @@ def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha)
 
     para("Interpretation",
          "AS-IS is an earlier successful trusted main run of the same evidence mode. TO-BE is what this run observed; it is not a forecast.",
-         "This is public-safe synthetic lab evidence. A completed measurement or a passing contract is not release authorization.")
+         "The baseline lookup considers earlier successful main runs of the same mode. If the verified artifact is missing or unavailable, the current evidence is shown without a baseline.",
+         "A completed lab measurement or a passing contract is not release authorization.")
     provenance = []
     for label, prior, current in (
         ("Run", run_id, os.environ.get("GITHUB_RUN_ID")),
@@ -295,20 +320,29 @@ def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha)
     table("Provenance", ("Field", "AS-IS prior main", "TO-BE current"), provenance, *notes)
 
     selected = ", ".join(map(display, sequence(coverage.get("selected_stages"), 12))) or "Not recorded"
-    table("Stage outcomes", ("Stage", "TO-BE status", "Reason", "Phase", "Error type", "Partial data"),
-          [(key, *stage(coverage.get(key)), display(mapping(coverage.get(key)).get("stage")),
+    table("Stage outcomes", ("Stage", "What the collector checks", "TO-BE status", "Reason", "Phase", "Error type", "Partial data"),
+          [(key, STAGE_CHECKS[key], *stage(coverage.get(key)), display(mapping(coverage.get(key)).get("stage")),
             display(mapping(coverage.get(key)).get("error_type")),
             "Retained" if mapping(coverage.get(key)).get("partial_artifact") is True
             and mapping(coverage.get(key)).get("status") == "ERROR" else "—") for key in STAGES],
           f"Selected by this mode: {selected}.",
-          "No data means that the report cannot confirm execution. A retained artifact is not a completed stage.")
+          "The status is the outcome; the reason explains why. The phase names the operation that was attempted. A retained artifact is not a completed stage.")
+    table("How to read evidence statuses", ("Status", "Meaning"), (
+        ("PASS / COLLECTED / MEASURED", "The expected local check, inventory, or measurement completed."),
+        ("FINDINGS / NO_FINDINGS", "A completed RustSec scan reported advisories, or found none in that snapshot."),
+        ("SKIPPED / PENDING / BLOCKED", "Not selected for this mode, not started when the report was saved, or blocked because checkout verification failed."),
+        ("ERROR", "The collector attempted the operation but did not complete it or could not use its output."),
+        ("PARTIAL / EXTERNAL_REVIEW / NOT_SUPPORTED", "Host-only coverage, a finding or target evidence that needs review, or no implemented support."),
+        ("NOT_RUN / Not observed", "Legacy artifacts may record only NOT_RUN; missing fields do not prove that a check was run or passed."),
+    ))
 
     def rows(doc):
         return [mapping(item) for item in sequence(mapping(doc.get("lab_contract_coverage")).get("rows"), 40)]
 
     old_rows = {display(item.get("id")): display(item.get("status")) for item in rows(old)}
     table("Lab specification coverage", ("Contract", "Purpose", "AS-IS status", "TO-BE status", "Reason", "Committed evidence"),
-          [(display(item.get("id")), display(item.get("purpose")), old_rows.get(display(item.get("id")), "Not observed"),
+          [(display(item.get("id")), CONTRACT_CHECKS.get(display(item.get("id")), display(item.get("purpose"))),
+            old_rows.get(display(item.get("id")), "Not observed"),
             display(item.get("status")), display(item.get("reason")),
             ", ".join(map(display, sequence(item.get("committed_refs"), 8))) or "Not observed") for item in rows(coverage)],
           "HIL is external evidence. The Cargo lockfile inventory is not a product SBOM.")
@@ -324,7 +358,9 @@ def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha)
               ("Dependencies scanned", "dependency_count", count),
               ("Vulnerabilities", "vulnerability_count", count), ("Warnings", "warning_count", count))],
           f"Current Cargo lock inventory: {len(inv_count) if isinstance(inv_count, list) else 'not observed'} packages.",
-          "Findings and warnings are not collection errors. Missing scan results do not establish a clean scan.")
+          "The inventory lists versions from Cargo.lock, not the packages installed in a built product. The scan count comes from cargo-audit, not from inspecting a running system.",
+          "A vulnerability matches a locked package to a known advisory. Warnings flag other conditions such as an unmaintained package; neither type alone establishes target exposure.",
+          "The advisory DB commit identifies the snapshot of advisories used by the scanner. A different snapshot can change the count even when Cargo.lock does not change.")
     scan_rows = [mapping(x) for x in sequence(scan.get("findings"), 50)]
     if scan_rows:
         table("Current RustSec findings", ("Kind", "Package", "Version", "Advisory"),
@@ -350,12 +386,17 @@ def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha)
 
     ring = mapping(mapping(bench.get("ring")).get("conditions"))
     ring_fmt = lambda row: [count(mapping(row).get(k)) for k in ("samples", "operations_per_second", "p50_ns", "p95_ns", "p99_ns")]
-    table("Current ring measurements", ("Condition", "Samples", "Operations/s", "p50 (ns)", "p95 (ns)", "p99 (ns)"),
-          [(name, *ring_fmt(ring[name])) for name in RING[:-1] if name in ring],
-          "Single-thread in-process synthetic observations, not target timing.")
+    table("Current ring measurements", ("Condition", "Timed work", "Samples", "Operations/s", "p50 (ns)", "p95 (ns)", "p99 (ns)"),
+          [(name, RING_CHECKS[name], *ring_fmt(ring[name])) for name in RING[:-1] if name in ring],
+          "One sample is one timed loop iteration. p50, p95, and p99 report the 50th, 95th, and 99th percentile cycle times in nanoseconds.",
+          "Operations/s is samples divided by the elapsed time of the full loop. One operation is one cycle, even when it reads from four slots.",
+          "All conditions run in one process and one thread. These measurements do not establish cross-process latency, concurrent reader performance, or target timing.")
     if RING[-1] in ring:
         row = mapping(ring[RING[-1]])
-        para("Current stalled-reader case", "; ".join(
+        para("Current stalled-reader case", RING_CHECKS[RING[-1]],
+             "Produced counts written frames; capacity counts frame slots. Reported overruns count overwritten frames skipped at the first read.",
+             "First retained is the oldest readable frame's synthetic zero-based value. It is not a time or byte count. This case checks overwrite behavior, not latency.",
+             "; ".join(
             f"{label}: {count(row.get(key))}" for label, key in (
                 ("Produced", "produced"), ("Capacity", "capacity"), ("First retained", "first_retained_value"),
                 ("Reported overruns", "reported_overruns"))))
@@ -371,10 +412,25 @@ def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha)
         within.append((level, count(raw), count(enc), delta(raw, enc), decimal(t0, 1e6),
                        decimal(t1, 1e6), delta(t0, t1), count(row.get("verified_batches"))))
     dictionary = mapping(bench.get("dictionary"))
+    if dictionary:
+        table("Dictionary workload", ("Field", "Value", "How to read it"), [
+            ("Dictionary size", f"{count(dictionary.get('dictionary_bytes'))} bytes",
+             "Size of the trained dictionary alone. The compressed holdout totals do not add dictionary distribution overhead."),
+            ("Training time", f"{decimal(dictionary.get('training_ms'))} ms",
+             "Wall time for dictionary training only, after constructing the synthetic training batches."),
+            ("Training batches", count(dictionary.get("training_batches")),
+             "Synthetic batches used to train the dictionary."),
+            ("Holdout batches", count(dictionary.get("holdout_batches")),
+             "Separate synthetic batches used to compare both compressors and verify decoding. The dictionary is not trained on these batches."),
+            ("Uncompressed input", f"{count(dictionary.get('input_bytes'))} bytes",
+             "Total uncompressed payload bytes across the same holdout batches used at each level."),
+        ])
     table("Within-run dictionary control", ("Level", "No dict (B)", "With dict (B)", "Bytes Δ", "No dict (ms)",
                                             "With dict (ms)", "Time Δ", "Verified batches"), within,
-          "No dictionary vs. dictionary on the current synthetic holdout is not a historical AS-IS/TO-BE comparison.",
-          f"Dictionary size: {count(dictionary.get('dictionary_bytes'))} bytes; training: {decimal(dictionary.get('training_ms'))} ms.")
+          "Each row uses one Zstandard compression setting (level 1, 2, or 3). The no-dictionary and with-dictionary paths compress the same holdout batches.",
+          "Bytes and time are totals over the holdout, not per-batch averages. Time sums compression-call durations; it excludes compressor setup, training, and decode verification.",
+          "Verified batches counts batches whose decoded payload exactly matched the input in both paths.",
+          "Smaller output can trade off against longer compression time. This within-run comparison is not historical or a measurement of network savings.")
 
     if baseline:
         ok_ring, ring_reason = performance_eligible(old, coverage, past, bench, "ring")
@@ -397,7 +453,7 @@ def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha)
                     compare(f"Level {level}: {label}", earlier[level], now_levels[level], k, fmt)
         table("Historical performance comparison", ("Metric", "AS-IS", "TO-BE", "Observed Δ"), comparisons,
               f"Ring: {ring_reason}", f"Dictionary: {dict_reason}",
-              "Delta = (TO-BE − AS-IS) / AS-IS. Positive means increase, not necessarily improvement.")
+              "Delta = (TO-BE − AS-IS) / AS-IS. A positive delta means an increase, not necessarily an improvement. A zero baseline does not yield a percentage.")
     else:
         para("Historical performance comparison", "No comparable historical run was selected. No historical delta is reported.")
     return sections

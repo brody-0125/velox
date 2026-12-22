@@ -90,7 +90,7 @@ class ReportTests(unittest.TestCase):
             root = Path(tmp)
             coverage = fixture(NEW)
             coverage["benchmarks"].update(status="ERROR", stage="benchmark", partial_artifact=True)
-            coverage["lab_contract_coverage"]["rows"][0]["purpose"] = "<script>alert(1)</script>![x](https://bad.invalid)"
+            coverage["lab_contract_coverage"]["rows"][0]["reason"] = "<script>alert(1)</script>![x](https://bad.invalid)"
             raw = json.dumps(coverage)
             (root / "coverage.json").write_text(raw)
             (root / "benchmarks.json").write_text(json.dumps(measurements()))
@@ -182,6 +182,31 @@ class ReportTests(unittest.TestCase):
         self.assertIn('width:0.0000%', html)
         self.assertIn('width:100.0000%', html)
         self.assertIn("10 bytes", html)
+
+    def test_scope_explanations_follow_measured_and_unexecuted_items(self):
+        current = fixture(NEW)
+        current["lab_contract_coverage"]["rows"] = [
+            {"id": f"LAB-EV-{number:03}", "status": "PARTIAL" if number == 4 else "PASS"}
+            for number in range(1, 7)
+        ]
+        data = measurements()
+        current["benchmarks"]["status"] = "MEASURED"
+        sections = dict((title, (notes, tab)) for title, notes, tab in
+                        report.compose(current, {}, data, None, "no prior run", NEW))
+        self.assertEqual(len(sections["Lab specification coverage"][1][1]), 6)
+        self.assertIn("ELIGIBLE_FOR_REVIEW", sections["Lab specification coverage"][1][1][0][1])
+        self.assertIn("HIL", sections["Stage outcomes"][1][1][5][1])
+        self.assertIn("NOT_RUN", sections["How to read evidence statuses"][1][1][-1][0])
+        self.assertIn("one process and one thread", " ".join(sections["Current ring measurements"][0]))
+        self.assertIn("not four concurrent readers", sections["Current ring measurements"][1][1][-1][1])
+        self.assertIn("zero-based", " ".join(sections["Current stalled-reader case"][0]))
+        self.assertIn("sums compression-call durations", " ".join(sections["Within-run dictionary control"][0]))
+        self.assertIn("not trained on these batches", sections["Dictionary workload"][1][1][3][2])
+        self.assertIn("different snapshot", " ".join(sections["Dependency observations"][0]))
+        smoke = report.compose(current | {"mode": "smoke"}, {}, {}, None, "no baseline", NEW)
+        self.assertNotIn("Dictionary workload", [section[0] for section in smoke])
+        self.assertNotIn("Current stalled-reader case", [section[0] for section in smoke])
+        self.assertFalse(report.performance_charts(current | {"mode": "smoke"}, {}, None))
 
     def test_zero_and_missing_measurements(self):
         self.assertEqual(report.delta(0, 2), "Not applicable (baseline is zero)")

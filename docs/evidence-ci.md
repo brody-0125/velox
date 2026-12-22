@@ -35,3 +35,11 @@ To render a downloaded artifact without contacting GitHub, unpack it locally and
 The standalone HTML adds zero-based performance bars with visible values, units, and a separate scale for each panel. Current ring graphs report latency and throughput separately. The within-run dictionary graphs compare compression output bytes and compression time separately, so smaller output does not imply faster compression. The Markdown report retains the measurement tables.
 
 Historical AS-IS / TO-BE graphs appear only when the same comparison checks used by the tables pass. Smoke runs have no performance graphs. On a failed full run, any graphs describe only retained measurements; the job and report still identify the failed stage. Missing, invalid, and entirely zero-valued panels are not plotted. A bar is a measurement, not a performance verdict or target timing evidence.
+
+### Interpret individual measurements
+
+For each stage, the report identifies what the collector checked, whether work ran, and why the stage received its status. The lab contract table explains what each `LAB-EV` row establishes. It does not turn synthetic evidence into release authorization. Compare RustSec outcomes using the recorded scanner identity and advisory DB commit. Without the same snapshot and complete results, the report shows the counts but does not infer that a code change added or removed a finding.
+
+The ring benchmark times one loop iteration per sample: frame creation by itself, or frame creation followed by one push and sequential reads from the registered slots. The displayed percentiles are cycle times in nanoseconds; throughput counts cycles per second, not reads per second. The stalled-reader case writes frames before the reader polls. It checks retained slots and overwritten frames, not timing. See [ring benchmark source](../crates/velox-shm-ipc/benches/ring_hot_path.rs).
+
+At each Zstandard level, both compressors receive the same held-out batches. The compressed byte totals exclude distribution of the trained dictionary, and the reported time sums compression calls only. Training is measured separately. A batch counts as verified when both decoders produce the original payload. See [dictionary benchmark source](../crates/velox-bridge/examples/train_local_dictionary.rs).
