@@ -1,0 +1,25 @@
+[Unit]
+Description=Velox finite offline observation lab
+After=local-fs.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=velox-lab
+ExecStart=/usr/local/bin/velox-lab /var/lib/velox-lab/run
+TimeoutStartSec=60
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

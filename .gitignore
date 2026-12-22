@@ -1,0 +1,14 @@
+/target/
+/reports/
+**/__pycache__/
+*.pyc
+*.cwasm
+*.sig
+*.zdict
+*.tar.gz
+/lab-output/
+/canonical-output/
+/native-zenoh/
+/dictionary-output/
+/aot-test-fixture/
+/external-hil-output/

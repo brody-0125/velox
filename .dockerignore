@@ -1,0 +1,5 @@
+target/
+.git/
+reports/
+**/__pycache__/
+*.tar.gz

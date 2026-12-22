@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "profile": "offline_local_lab",
+  "ipc_abi_revision": 3,
+  "ipc_mode": "SPMR",
+  "producer": "rt_collector",
+  "readers": [
+    {"bin": "signal_sentinel", "slot": 0},
+    {"bin": "metrics_exporter", "slot": 1},
+    {"bin": "spool_writer", "slot": 2},
+    {"bin": "vss_adapter", "slot": 3},
+    {"bin": "local_diag_cli", "slot": 4}
+  ],
+  "production_independent_containers_validated": false
+}

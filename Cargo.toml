@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/velox-canonical-validate",
+    "crates/velox-contracts",
+    "crates/velox-egress-guard",
+    "crates/velox-bearer-arbiter",
+    "crates/velox-os-adapters",
+    "crates/velox-spool",
+    "crates/velox-bridge",
+    "crates/velox-metrics-ns",
+    "crates/velox-metrics-exporter",
+    "crates/velox-shm-ipc",
+    "crates/velox-wasm-host",
+    "crates/velox-ota-audit",
+    "crates/velox-vss-adapter",
+    "crates/velox-zenoh-sys",
+    "crates/velox-runtime",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+sha2 = "0.10"
+zstd = "0.13"
+ed25519-dalek = "2"
+wasmtime = { version = "=51.0.2", default-features = false, features = ["runtime", "std"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

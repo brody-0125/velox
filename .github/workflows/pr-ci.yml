@@ -1,0 +1,41 @@
+name: Local lab verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  workspace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: rustup component add --toolchain 1.100.1 rustfmt clippy
+      - run: cargo fetch --locked
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --offline --workspace
+      - run: python3 tests/diff/run_phase3_diff.py
+      - run: python3 -m unittest discover -s scripts/tests -v
+      - run: scripts/run-local-lab.sh "$RUNNER_TEMP/velox-lab"
+      - run: python3 scripts/verify_lab_outputs.py "$RUNNER_TEMP/velox-lab"
+      - name: AOT-only process evidence
+        run: |
+          cargo run --locked --offline -p velox-runtime --example build_lab_aot -- "$RUNNER_TEMP/velox-aot"
+          VELOX_RUNTIME_AOT_FIXTURE="$RUNNER_TEMP/velox-aot" cargo test --locked --offline -p velox-runtime --no-default-features --features aot --test aot_runtime -- --ignored
+          cargo tree --locked --offline -p velox-runtime --no-default-features --features aot -e normal > "$RUNNER_TEMP/aot-deps.txt"
+          ! grep -E 'cranelift-codegen|wasmtime-internal-cranelift' "$RUNNER_TEMP/aot-deps.txt"
+  native-zenoh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo fetch --locked
+      - run: scripts/build-zenoh-pico.sh "$RUNNER_TEMP/zenoh"
+      - name: Native loopback
+        run: |
+          export ZENOH_PICO_INCLUDE_DIR="$RUNNER_TEMP/zenoh/install/include"
+          export ZENOH_PICO_LIB_DIR="$RUNNER_TEMP/zenoh/install/lib"
+          cargo test --locked --offline -p velox-zenoh-sys --features ffi -- --test-threads=1

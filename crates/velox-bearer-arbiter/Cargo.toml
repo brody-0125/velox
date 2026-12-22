@@ -1,0 +1,10 @@
+[package]
+name = "velox-bearer-arbiter"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "velox-wasm-host"
+version.workspace = true
+edition.workspace = true
+[features]
+default = ["jit", "aot"]
+jit = ["wasmtime/cranelift"]
+aot = []
+[dependencies]
+wasmtime.workspace = true
+ed25519-dalek.workspace = true
+sha2.workspace = true
+[dev-dependencies]
+wat = "1"
+[lints.rust]
+unsafe_code = "deny"

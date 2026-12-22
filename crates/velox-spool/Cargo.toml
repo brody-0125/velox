@@ -1,0 +1,12 @@
+[package]
+name = "velox-spool"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+zstd.workspace = true
+
+[lints]
+workspace = true

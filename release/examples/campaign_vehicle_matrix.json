@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "evidence_mode": "SYNTHETIC",
+  "rings": [
+    {"ring_id": "LAB-0", "status": "EVALUATING",
+     "metrics": {"observed_units": 100, "crashed_units": 0, "received_frames": 10000, "dropped_frames": 5, "window_seconds": 1800},
+     "thresholds": {"min_units": 100, "min_frames": 10000, "min_window_seconds": 1800, "max_crash_rate": 0.001, "max_drop_rate": 0.001}},
+    {"ring_id": "LAB-1", "status": "PENDING"}
+  ]
+}

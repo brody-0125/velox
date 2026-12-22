@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "scope": "external_evidence_template",
+  "report_id": null,
+  "target": null,
+  "build_provenance": {},
+  "exit_gate": "HOLD",
+  "results": [
+    {"id":"SHM-01","status":"NOT_RUN","evidence_file":"shm_01.log"},
+    {"id":"SHM-02","status":"NOT_RUN","evidence_file":"shm_02.log"},
+    {"id":"NS-01","status":"NOT_RUN","evidence_file":"ns_01.log"},
+    {"id":"WASM-01","status":"NOT_RUN","evidence_file":"wasm_01.ndjson"},
+    {"id":"WASM-02","status":"NOT_RUN","evidence_file":"wasm_02.ndjson"},
+    {"id":"WASM-03","status":"NOT_RUN","evidence_file":"wasm_03.log"},
+    {"id":"WASM-04","status":"NOT_RUN","evidence_file":"wasm_04.log"},
+    {"id":"PWR-01","status":"NOT_RUN","evidence_file":"pwr_01.log"},
+    {"id":"TIME-01","status":"NOT_RUN","evidence_file":"time_01.log"},
+    {"id":"TIME-02","status":"NOT_RUN","evidence_file":"time_02.log"},
+    {"id":"BRR-01","status":"NOT_RUN","evidence_file":"brr_01.log"},
+    {"id":"SPL-01","status":"NOT_RUN","evidence_file":"spl_01.log"},
+    {"id":"OTA-01","status":"NOT_RUN","evidence_file":"ota_01.ndjson"},
+    {"id":"OTA-02","status":"NOT_RUN","evidence_file":"ota_02.ndjson"},
+    {"id":"EGR-01","status":"NOT_RUN","evidence_file":"egr_01.pcap"},
+    {"id":"VSS-01","status":"NOT_RUN","evidence_file":"vss_01.log"}
+  ]
+}

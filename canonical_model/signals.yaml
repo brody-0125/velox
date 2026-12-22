@@ -1,0 +1,51 @@
+canonical_model_version: "1.0"
+signal_registry_version: "1.0"
+transport_mode: listen_only
+signals:
+  - canon_signal: vehicle_speed_mps
+    signal_id: 101
+    unit: m/s
+    value_type: float64
+    valid_range: [0.0, 100.0]
+    default_ttl_ms: 100
+    sentinel_policy: reject_to_invalid
+    obs_tier_floor: DECLARED_ONLY
+    certification_basis: Synthetic local example; no vehicle qualification.
+  - canon_signal: steering_angle_rad
+    signal_id: 102
+    unit: rad
+    quantity: steering_wheel_angle
+    positive_direction: left
+    value_type: float64
+    valid_range: [-20.0, 20.0]
+    default_ttl_ms: 100
+    sentinel_policy: reject_to_invalid
+    obs_tier_floor: DECLARED_ONLY
+    certification_basis: Synthetic local example; no vehicle qualification.
+  - canon_signal: battery_pack_voltage_v
+    signal_id: 103
+    unit: V
+    value_type: float64
+    valid_range: [0.0, 1500.0]
+    default_ttl_ms: 1000
+    sentinel_policy: reject_to_invalid
+    obs_tier_floor: DECLARED_ONLY
+    certification_basis: Synthetic schema example; no battery specification.
+  - canon_signal: battery_cell_temp_max_c
+    signal_id: 104
+    unit: degC
+    value_type: float64
+    valid_range: [-50.0, 200.0]
+    default_ttl_ms: 1000
+    sentinel_policy: reject_to_invalid
+    obs_tier_floor: DECLARED_ONLY
+    certification_basis: Synthetic schema example; no thermal safety threshold.
+  - canon_signal: wheel_speed_fl_mps
+    signal_id: 105
+    unit: m/s
+    value_type: float64
+    valid_range: [0.0, 100.0]
+    default_ttl_ms: 100
+    sentinel_policy: reject_to_invalid
+    obs_tier_floor: DECLARED_ONLY
+    certification_basis: Synthetic schema example; no wheel sensor specification.

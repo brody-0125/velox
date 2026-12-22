@@ -1,0 +1,15 @@
+overlay_version: "1.0"
+vss_release: "4.2"
+signal_registry_version: "1.0"
+direction: canonical_to_vss_read_only
+mappings:
+  - canon_signal: vehicle_speed_mps
+    vss_path: Vehicle.Speed
+    vss_unit: km/h
+    scale: 3.6
+    offset: 0.0
+  - canon_signal: steering_angle_rad
+    vss_path: Vehicle.Chassis.SteeringWheel.Angle
+    vss_unit: degrees
+    scale: 57.29577951308232
+    offset: 0.0

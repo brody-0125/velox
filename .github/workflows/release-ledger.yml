@@ -1,0 +1,28 @@
+name: Offline evidence bundle
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo fetch --locked
+      - run: |
+          set -o pipefail
+          mkdir reports
+          cargo test --locked --offline --workspace 2>&1 | tee reports/workspace-test.txt
+          python3 -m unittest discover -s scripts/tests -v 2>&1 | tee reports/audit-test.txt
+          python3 scripts/evaluate_canary_gate.py --matrix release/examples/campaign_vehicle_matrix.json --out reports/canary-gate.json
+          python3 scripts/cargo-lock-inventory.py Cargo.lock > reports/cargo-inventory.json
+          scripts/verify-offline-vendor.sh "$RUNNER_TEMP/velox-vendor"
+          cp "$RUNNER_TEMP/velox-vendor/vendor-test.txt" reports/vendor-test.txt
+          cp "$RUNNER_TEMP/velox-vendor/vendor-files.sha256.sha256" reports/vendor-inventory.sha256
+          python3 scripts/package_audit_bundle.py --out reports/velox-offline-evidence.tar.gz reports/workspace-test.txt reports/audit-test.txt reports/canary-gate.json reports/cargo-inventory.json reports/vendor-test.txt reports/vendor-inventory.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: velox-offline-lab-evidence
+          path: reports/velox-offline-evidence.tar.gz
+          if-no-files-found: error

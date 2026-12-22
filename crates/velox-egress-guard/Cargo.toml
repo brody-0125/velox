@@ -1,0 +1,11 @@
+[package]
+name = "velox-egress-guard"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+velox-contracts = { path = "../velox-contracts" }
+
+[lints]
+workspace = true

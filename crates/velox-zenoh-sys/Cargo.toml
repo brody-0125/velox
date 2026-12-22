@@ -1,0 +1,18 @@
+[package]
+name = "velox-zenoh-sys"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+ffi = []
+
+[dependencies]
+velox-bridge = { path = "../velox-bridge" }
+sha2.workspace = true
+zstd.workspace = true
+[build-dependencies]
+cc = "1"
+
+[lints.rust]
+unsafe_code = "deny"

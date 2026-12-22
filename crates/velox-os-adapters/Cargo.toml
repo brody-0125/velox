@@ -1,0 +1,13 @@
+[package]
+name = "velox-os-adapters"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+velox-bearer-arbiter = { path = "../velox-bearer-arbiter" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "0.38", features = ["time"] }
+
+[lints]
+workspace = true

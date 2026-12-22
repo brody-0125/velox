@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "scope": "documentation_only",
+  "keys": [],
+  "policy": {
+    "require_independent_trust_root": true,
+    "unknown_time": "deny_release_evidence",
+    "revoked": "deny"
+  }
+}
