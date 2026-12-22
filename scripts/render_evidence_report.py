@@ -1,0 +1,395 @@
+"""Build a scoped human-readable report from Evidence CI's JSON artifacts."""
+
+from html import escape
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sys
+
+from evidence_report_baseline import acquire
+
+MAX_JSON = 256 * 1024
+MAX_REPORT = 192 * 1024
+SHA = re.compile(r"[0-9a-f]{40}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+STAGES = ("checkout", "synthetic_canary", "lockfile_inventory", "rustsec", "benchmarks", "hil", "sbom")
+RING = ("frame_construction_only", "spsc_one_reader", "spmr_one_reader", "spmr_four_readers", "spmr_stalled_reader")
+DICT_INPUTS = ("training_seed", "holdout_seed", "training_batches", "holdout_batches", "input_bytes")
+CSS = """body{font:1rem/1.6 system-ui,sans-serif;max-width:76rem;margin:auto;padding:1rem;color:#172333;background:#fff}
+h1,h2{line-height:1.25} .table{overflow-x:auto} table{width:100%;border-collapse:collapse;margin:0 0 1rem}
+th,td{border-bottom:1px solid #abb7c4;padding:.35rem .6rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{background:#edf2f8} caption{text-align:left;font-weight:700;padding:.5rem 0}"""
+
+
+def data(root, name):
+    path = root / name
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_JSON + 1)
+        if len(raw) <= MAX_JSON:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def sequence(value, limit):
+    return value[:limit] if isinstance(value, list) else []
+
+
+def number(value):
+    if type(value) in (int, float) and 0 <= value <= 1e18 and math.isfinite(value):
+        return value
+    return None
+
+
+def display(value):
+    if value is None or type(value) not in (str, int, float, bool):
+        return "Not observed"
+    return " ".join(str(value).split())[:220]
+
+
+def decimal(value, factor=1):
+    value = number(value)
+    return f"{value / factor:,.3f}" if value is not None else "Not observed"
+
+
+def count(value):
+    value = number(value)
+    return f"{value:,.0f}" if value is not None else "Not observed"
+
+
+def delta(old, new):
+    old, new = number(old), number(new)
+    if old is None or new is None:
+        return "Not observed"
+    if old == 0:
+        return "Not applicable (baseline is zero)"
+    return f"{(new - old) / old * 100:+.2f}%"
+
+
+def observed_equal(old, new, names):
+    return all(type(old.get(name)) in (int, str) and old[name] not in ("", "unknown", "not supplied")
+               and type(old[name]) is type(new.get(name)) and old[name] == new[name] for name in names)
+
+
+def pinned_catalog(report, key):
+    rows = sequence(mapping(report.get("catalog")).get(key), 20)
+    result = {}
+    for row in map(mapping, rows):
+        path, digest = row.get("path"), row.get("sha256")
+        if not isinstance(path, str) or not isinstance(digest, str) or not SHA256.fullmatch(digest) or path in result:
+            return {}
+        result[path] = digest
+    return result
+
+
+def performance_eligible(old, new, past, current, kind):
+    old_bench, new_bench = mapping(old.get("benchmarks")), mapping(new.get("benchmarks"))
+    old_run, new_run = mapping(old.get("checkout")), mapping(new.get("checkout"))
+    if old.get("mode") != "full" or new.get("mode") != "full":
+        return False, "Both inputs must be full runs."
+    if old_bench.get("status") != "MEASURED" or new_bench.get("status") != "MEASURED":
+        return False, "Both benchmarks must have completed successfully."
+    if any(x.get("status") != "PASS" for x in (old_run, new_run)):
+        return False, "Both checkouts must be verified."
+    if not observed_equal(mapping(old_run.get("runner")), mapping(new_run.get("runner")),
+                          ("RUNNER_OS", "RUNNER_ARCH", "ImageOS", "ImageVersion")):
+        return False, "Required runner metadata is missing or different."
+    if not observed_equal(old_bench, new_bench, ("rustc",)):
+        return False, "Rust compiler identity is missing or different."
+    k = "ring_hot_path" if kind == "ring" else "dictionary_benchmark"
+    pins = pinned_catalog(old, k)
+    if not pins or pins != pinned_catalog(new, k):
+        return False, "Benchmark source or workload script identities are missing or different."
+    p, c = mapping(past.get(kind)), mapping(current.get(kind))
+    if not observed_equal(p, c, ("scope",)):
+        return False, "Measurement scope is missing or different."
+    if kind == "ring":
+        a, b = mapping(p.get("conditions")), mapping(c.get("conditions"))
+        if set(a) != set(RING) or set(b) != set(RING):
+            return False, "Either input has incomplete ring workload coverage."
+        for name in RING:
+            keys = ("produced", "capacity") if name == RING[-1] else ("samples", "readers")
+            if not observed_equal(mapping(a[name]), mapping(b[name]), keys):
+                return False, "Ring workload sizes or reader counts changed."
+    else:
+        if not observed_equal(p, c, DICT_INPUTS):
+            return False, "Dictionary inputs, seeds, or batch counts changed."
+        levels = lambda d: [mapping(x).get("level") for x in sequence(d.get("levels"), 4)]
+        if levels(p) != [1, 2, 3] or levels(c) != [1, 2, 3] or any(
+            type(mapping(row).get("verified_batches")) is not int or mapping(row)["verified_batches"] != doc.get("holdout_batches")
+            for doc in (p, c) for row in doc["levels"]
+        ):
+            return False, "Either input has incomplete dictionary verification."
+    return True, "Same mode, runner image, compiler, scope, benchmark sources, and input shape. Observed difference, not a regression verdict; the image does not establish identical CPU models or host load."
+
+
+def stage(status):
+    item = mapping(status)
+    reason = display(item.get("reason"))
+    if reason == "Not observed":
+        reason = "Not recorded by this artifact"
+    return display(item.get("state", item.get("status"))), reason
+
+
+def complete_findings(scan):
+    if scan.get("status") not in ("FINDINGS", "NO_FINDINGS") or type(scan.get("findings_omitted")) is not int or scan["findings_omitted"] != 0:
+        return None
+    vuln, warning = (scan.get(key) for key in ("vulnerability_count", "warning_count"))
+    rows = scan.get("findings")
+    if any(type(n) is not int or n < 0 for n in (vuln, warning)) or not isinstance(rows, list):
+        return None
+    if len(rows) > 50 or len(rows) != vuln + warning or (scan["status"] == "FINDINGS") != bool(rows):
+        return None
+    findings = set()
+    for row in map(mapping, rows):
+        kind, package, version, advisory = (row.get(k) for k in ("kind", "package", "version", "advisory_id"))
+        if kind not in ("vulnerability", "notice", "unmaintained", "unsound", "yanked"):
+            return None
+        if not isinstance(package, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", package):
+            return None
+        if not isinstance(version, str) or not re.fullmatch(r"[0-9][a-zA-Z0-9.+-]{0,127}", version):
+            return None
+        if advisory is None and kind != "vulnerability":
+            advisory = ""
+        elif not isinstance(advisory, str) or not re.fullmatch(r"RUSTSEC-[0-9]{4}-[0-9]{4,8}", advisory):
+            return None
+        findings.add((kind, package, version, advisory))
+    if len(findings) != len(rows) or sum(item[0] == "vulnerability" for item in findings) != vuln:
+        return None
+    return findings
+
+
+def finding_changes(before, current, has_baseline):
+    if not has_baseline:
+        return None, "No prior trusted scan was selected."
+    completed = ("FINDINGS", "NO_FINDINGS")
+    if any(x.get("status") not in completed for x in (before, current)):
+        return None, "At least one scan did not complete."
+    keys = ("tool", "archive_sha256", "advisory_db_commit")
+    if not observed_equal(before, current, keys) or any(
+        not regex.fullmatch(before[key]) for key, regex in (("archive_sha256", SHA256), ("advisory_db_commit", SHA))
+    ):
+        return None, "Scanner identity or advisory database differs or is missing; observed counts are not attributed to code changes."
+    earlier, latest = complete_findings(before), complete_findings(current)
+    if earlier is None or latest is None:
+        return None, "At least one scan has an incomplete or inconsistent finding list."
+    return (sorted(latest - earlier), sorted(earlier - latest)), None
+
+
+def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha):
+    sections = []
+    def para(title, *body):
+        sections.append((title, tuple(body), None))
+    def table(title, cols, rows, *body):
+        sections.append((title, tuple(body), (cols, rows)))
+
+    old, past, run_id = baseline if baseline else ({}, {}, None)
+    here = mapping(coverage.get("checkout"))
+    before = mapping(old.get("checkout"))
+    runner = lambda row: mapping(row.get("runner"))
+
+    para("Interpretation",
+         "AS-IS is an earlier successful trusted main run of the same evidence mode. TO-BE is what this run observed; it is not a forecast.",
+         "This is public-safe synthetic lab evidence. A completed measurement or a passing contract is not release authorization.")
+    provenance = []
+    for label, prior, current in (
+        ("Run", run_id, os.environ.get("GITHUB_RUN_ID")),
+        ("Checked-out commit", before.get("sha"), here.get("sha")),
+        ("Event and mode", f"{display(before.get('event'))} / {display(old.get('mode'))}" if old else None,
+         f"{display(here.get('event'))} / {display(coverage.get('mode'))}"),
+        ("Checkout state", before.get("status"), here.get("status")),
+        ("Runner OS / arch", f"{display(runner(before).get('RUNNER_OS'))} / {display(runner(before).get('RUNNER_ARCH'))}" if old else None,
+         f"{display(runner(here).get('RUNNER_OS'))} / {display(runner(here).get('RUNNER_ARCH'))}"),
+        ("Runner image", f"{display(runner(before).get('ImageOS'))} / {display(runner(before).get('ImageVersion'))}" if old else None,
+         f"{display(runner(here).get('ImageOS'))} / {display(runner(here).get('ImageVersion'))}"),
+        ("Rust compiler", mapping(old.get("benchmarks")).get("rustc"), mapping(coverage.get("benchmarks")).get("rustc")),
+        ("Cargo.lock SHA-256", before.get("cargo_lock_sha256"), here.get("cargo_lock_sha256")),
+        ("Release decision", old.get("release_decision"), coverage.get("release_decision")),
+    ):
+        provenance.append((label, display(prior), display(current)))
+    notes = ["AS-IS baseline selected." if baseline else f"AS-IS unavailable: {baseline_reason}."]
+    if expected_sha and SHA.fullmatch(expected_sha) and here.get("sha") != expected_sha:
+        notes.append(f"Expected event commit {expected_sha}; the current coverage did not verify it.")
+    table("Provenance", ("Field", "AS-IS prior main", "TO-BE current"), provenance, *notes)
+
+    selected = ", ".join(map(display, sequence(coverage.get("selected_stages"), 12))) or "Not recorded"
+    table("Stage outcomes", ("Stage", "TO-BE status", "Reason", "Phase", "Error type", "Partial data"),
+          [(key, *stage(coverage.get(key)), display(mapping(coverage.get(key)).get("stage")),
+            display(mapping(coverage.get(key)).get("error_type")),
+            "Retained" if mapping(coverage.get(key)).get("partial_artifact") is True
+            and mapping(coverage.get(key)).get("status") == "ERROR" else "—") for key in STAGES],
+          f"Selected by this mode: {selected}.",
+          "No data means that the report cannot confirm execution. A retained artifact is not a completed stage.")
+
+    def rows(doc):
+        return [mapping(item) for item in sequence(mapping(doc.get("lab_contract_coverage")).get("rows"), 40)]
+
+    old_rows = {display(item.get("id")): display(item.get("status")) for item in rows(old)}
+    table("Lab specification coverage", ("Contract", "Purpose", "AS-IS status", "TO-BE status", "Reason", "Committed evidence"),
+          [(display(item.get("id")), display(item.get("purpose")), old_rows.get(display(item.get("id")), "Not observed"),
+            display(item.get("status")), display(item.get("reason")),
+            ", ".join(map(display, sequence(item.get("committed_refs"), 8))) or "Not observed") for item in rows(coverage)],
+          "HIL is external evidence. The Cargo lockfile inventory is not a product SBOM.")
+
+    scan = mapping(coverage.get("rustsec"))
+    earlier_scan = mapping(old.get("rustsec"))
+    inv_count = inventory.get("packages")
+    table("Dependency observations", ("RustSec field", "AS-IS prior main", "TO-BE current"),
+          [(label, fmt(earlier_scan.get(key)), fmt(scan.get(key))) for label, key, fmt in (
+              ("Outcome", "status", display), ("Scanner", "tool", display),
+              ("Scanner archive SHA-256", "archive_sha256", display),
+              ("Advisory DB commit", "advisory_db_commit", display),
+              ("Dependencies scanned", "dependency_count", count),
+              ("Vulnerabilities", "vulnerability_count", count), ("Warnings", "warning_count", count))],
+          f"Current Cargo lock inventory: {len(inv_count) if isinstance(inv_count, list) else 'not observed'} packages.",
+          "Findings and warnings are not collection errors. Missing scan results do not establish a clean scan.")
+    scan_rows = [mapping(x) for x in sequence(scan.get("findings"), 50)]
+    if scan_rows:
+        table("Current RustSec findings", ("Kind", "Package", "Version", "Advisory"),
+              [tuple(display(x.get(k)) for k in ("kind", "package", "version", "advisory_id")) for x in scan_rows],
+              f"Additional findings not listed: {count(scan.get('findings_omitted'))}.")
+    changes, reason = finding_changes(earlier_scan, scan, baseline is not None)
+    if changes is None:
+        para("RustSec finding changes", f"No reliable finding diff. {reason}")
+    else:
+        added, removed = changes
+        notes = [
+            f"Newly listed: {len(added)}; no longer listed: {len(removed)}.",
+            "Both complete scans used the same pinned scanner and advisory DB. A disappearance is not independent proof of remediation.",
+        ]
+        if len(added) > 15 or len(removed) > 15:
+            notes.append("Listing the first 15 records in each category.")
+        if not added and not removed:
+            notes.append("No finding changes were observed.")
+        table("RustSec finding changes", ("Observation", "Kind", "Package", "Version", "Advisory"),
+              [(label, kind, package, version, advisory or "None")
+               for label, items in (("Newly listed", added), ("No longer listed", removed))
+               for kind, package, version, advisory in items[:15]], *notes)
+
+    ring = mapping(mapping(bench.get("ring")).get("conditions"))
+    ring_fmt = lambda row: [count(mapping(row).get(k)) for k in ("samples", "operations_per_second", "p50_ns", "p95_ns", "p99_ns")]
+    table("Current ring measurements", ("Condition", "Samples", "Operations/s", "p50 (ns)", "p95 (ns)", "p99 (ns)"),
+          [(name, *ring_fmt(ring[name])) for name in RING[:-1] if name in ring],
+          "Single-thread in-process synthetic observations, not target timing.")
+    if RING[-1] in ring:
+        row = mapping(ring[RING[-1]])
+        para("Current stalled-reader case", "; ".join(
+            f"{label}: {count(row.get(key))}" for label, key in (
+                ("Produced", "produced"), ("Capacity", "capacity"), ("First retained", "first_retained_value"),
+                ("Reported overruns", "reported_overruns"))))
+
+    by_level = lambda doc: {mapping(item).get("level"): mapping(item) for item in sequence(
+        mapping(doc.get("dictionary")).get("levels"), 4) if type(mapping(item).get("level")) is int}
+    now_levels = by_level(bench)
+    within = []
+    for level in (1, 2, 3):
+        if level not in now_levels:
+            continue
+        row = now_levels[level]
+        raw, enc = row.get("baseline_compressed_bytes"), row.get("dict_compressed_bytes")
+        t0, t1 = row.get("baseline_compress_ns"), row.get("dict_compress_ns")
+        within.append((level, count(raw), count(enc), delta(raw, enc), decimal(t0, 1e6),
+                       decimal(t1, 1e6), delta(t0, t1), count(row.get("verified_batches"))))
+    dictionary = mapping(bench.get("dictionary"))
+    table("Within-run dictionary control", ("Level", "No dict (B)", "With dict (B)", "Bytes Δ", "No dict (ms)",
+                                            "With dict (ms)", "Time Δ", "Verified batches"), within,
+          "No dictionary vs. dictionary on the current synthetic holdout is not a historical AS-IS/TO-BE comparison.",
+          f"Dictionary size: {count(dictionary.get('dictionary_bytes'))} bytes; training: {decimal(dictionary.get('training_ms'))} ms.")
+
+    if baseline:
+        ok_ring, ring_reason = performance_eligible(old, coverage, past, bench, "ring")
+        ok_dict, dict_reason = performance_eligible(old, coverage, past, bench, "dictionary")
+        comparisons = []
+        def compare(label, a, b, k, fmt):
+            comparisons.append((label, fmt(a.get(k)), fmt(b.get(k)), delta(a.get(k), b.get(k))))
+        if ok_ring:
+            earlier = mapping(mapping(past.get("ring")).get("conditions"))
+            for name in RING[:-1]:
+                for k, unit in (("operations_per_second", "ops/s"), ("p95_ns", "p95 ns"), ("p99_ns", "p99 ns")):
+                    compare(f"{name} ({unit})", mapping(earlier[name]), mapping(ring[name]), k, count)
+        if ok_dict:
+            earlier = by_level(past)
+            for level in (1, 2, 3):
+                for k, label, fmt in (
+                    ("dict_compressed_bytes", "dictionary bytes", count),
+                    ("dict_compress_ns", "dictionary wall time (ms)", lambda v: decimal(v, 1e6)),
+                ):
+                    compare(f"Level {level}: {label}", earlier[level], now_levels[level], k, fmt)
+        table("Historical performance comparison", ("Metric", "AS-IS", "TO-BE", "Observed Δ"), comparisons,
+              f"Ring: {ring_reason}", f"Dictionary: {dict_reason}",
+              "Delta = (TO-BE − AS-IS) / AS-IS. Positive means increase, not necessarily improvement.")
+    else:
+        para("Historical performance comparison", "No comparable historical run was selected. No historical delta is reported.")
+    return sections
+
+
+def md_text(raw):
+    value = escape(display(raw), quote=False)
+    return re.sub(r"([\\|*\x60_\[\]()!#~])", r"\\\1", value)
+
+
+def write_report(root, sections):
+    md = ["# Evidence CI report", ""]
+    html = ['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+            "<title>Evidence CI report</title>", f"<style>{CSS}</style></head><body><main><h1>Evidence CI report</h1>"]
+    enc = lambda value: escape(display(value))
+    for title, body, tab in sections:
+        md += [f"## {md_text(title)}", ""]
+        html.append(f"<h2>{enc(title)}</h2>")
+        for paragraph in body:
+            md += [md_text(paragraph), ""]
+            html.append(f"<p>{enc(paragraph)}</p>")
+        if not tab:
+            continue
+        cols, rows = tab
+        if not rows:
+            md += ["No records available.", ""]
+            html.append("<p>No records available.</p>")
+            continue
+        md += ["| " + " | ".join(map(md_text, cols)) + " |", "| " + " | ".join("---" for _ in cols) + " |"]
+        html.append('<div class="table" role="region" tabindex="0" aria-label="' + enc(title) + '"><table>')
+        html.append("<thead><tr>" + "".join(f'<th scope="col">{enc(c)}</th>' for c in cols) + "</tr></thead><tbody>")
+        for row in rows:
+            md.append("| " + " | ".join(map(md_text, row)) + " |")
+            html.append("<tr>" + "".join(f"<td>{enc(c)}</td>" for c in row) + "</tr>")
+        md.append("")
+        html.append("</tbody></table></div>")
+    html.append("</main></body></html>")
+    for name, content in (("report.md", "\n".join(md)), ("report.html", "\n".join(html) + "\n")):
+        raw = content.encode("utf-8")
+        if len(raw) > MAX_REPORT:
+            raise ValueError("Report exceeds the size cap")
+        temp = root / f".{name}.tmp"
+        temp.write_bytes(raw)
+        temp.replace(root / name)
+
+
+def main(root):
+    root.mkdir(parents=True, exist_ok=True)
+    current, inv, bench = (data(root, name) for name in ("coverage.json", "cargo-inventory.json", "benchmarks.json"))
+    expected = os.environ.get("GITHUB_SHA", "")
+    checkout = mapping(current.get("checkout"))
+    if expected and checkout.get("sha") not in (None, expected):
+        current = {}
+        checkout = {}
+    verified = checkout.get("status") == "PASS" and isinstance(checkout.get("sha"), str) and SHA.fullmatch(checkout["sha"])
+    if not verified:
+        inv, bench = {}, {}
+    baseline, reason = acquire(current.get("mode") if verified else None, expected)
+    write_report(root, compose(current, inv, bench, baseline, reason, expected))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: render_evidence_report.py EVIDENCE_DIRECTORY")
+    main(Path(sys.argv[1]))

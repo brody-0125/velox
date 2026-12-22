@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/evidence-ci.yml'
       - 'scripts/evidence_ci.py'
+      - 'scripts/evidence_report_baseline.py'
+      - 'scripts/render_evidence_report.py'
       - 'scripts/tests/**'
       - 'scripts/cargo-lock-inventory.py'
       - 'scripts/evaluate_canary_gate.py'
@@ -19,6 +21,8 @@ on:
       - '**/Cargo.toml'
       - '.github/workflows/evidence-ci.yml'
       - 'scripts/evidence_ci.py'
+      - 'scripts/evidence_report_baseline.py'
+      - 'scripts/render_evidence_report.py'
       - 'scripts/tests/**'
       - 'scripts/cargo-lock-inventory.py'
       - 'scripts/evaluate_canary_gate.py'
@@ -32,6 +36,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   evidence:
@@ -50,7 +55,15 @@ jobs:
       - name: Test evidence tooling
         if: ${{ !cancelled() }}
         run: python3 -m unittest discover -s scripts/tests -v
+      - name: Render AS-IS / TO-BE evidence report
+        id: render-evidence
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env:
+          BASELINE_TOKEN: ${{ github.event_name != 'pull_request' && github.token || '' }}
+        run: python3 scripts/render_evidence_report.py "$RUNNER_TEMP/velox-evidence"
       - name: Upload scoped evidence
+        id: upload-evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -59,5 +72,18 @@ jobs:
             ${{ runner.temp }}/velox-evidence/coverage.json
             ${{ runner.temp }}/velox-evidence/cargo-inventory.json
             ${{ runner.temp }}/velox-evidence/benchmarks.json
+            ${{ runner.temp }}/velox-evidence/report.md
+            ${{ runner.temp }}/velox-evidence/report.html
           retention-days: 7
           if-no-files-found: warn
+      - name: Link the evidence report
+        if: ${{ !cancelled() && steps.upload-evidence.outputs.artifact-url != '' }}
+        env:
+          EVIDENCE_ARTIFACT_URL: ${{ steps.upload-evidence.outputs.artifact-url }}
+          REPORT_OUTCOME: ${{ steps.render-evidence.outcome }}
+        run: |
+          label='Download the available evidence files'
+          if [[ "$REPORT_OUTCOME" == success ]]; then
+            label='Download the evidence artifact (includes report.html and report.md)'
+          fi
+          printf '\n[%s](%s)\n' "$label" "$EVIDENCE_ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
