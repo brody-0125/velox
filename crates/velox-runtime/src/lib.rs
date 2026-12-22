@@ -11,6 +11,8 @@ use std::{
 use velox_shm_ipc::TracedCanonicalFrame;
 use velox_wasm_host::{ModuleHealth, PooledWasmHost};
 
+pub mod subscription;
+
 pub const MAX_CONFIG: usize = 1024 * 1024;
 pub const MAX_REPLAY: usize = 16 * 1024 * 1024;
 
