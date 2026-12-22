@@ -71,11 +71,28 @@ impl Fixture {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        String::from_utf8(out.stdout)
+
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let states: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|event| event["kind"] == "service_lifecycle")
+            .map(|event| event["state"].as_str().unwrap().to_owned())
+            .collect();
+        let records: Vec<Value> = String::from_utf8(out.stdout)
             .unwrap()
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
-            .collect()
+            .collect();
+        if records
+            .iter()
+            .any(|record| record["newly_quarantined"] == true)
+        {
+            assert_eq!(states, ["STARTING", "READY", "DEGRADED"]);
+        } else {
+            assert_eq!(states, ["STARTING", "READY"]);
+        }
+        records
     }
 }
 impl Drop for Fixture {
