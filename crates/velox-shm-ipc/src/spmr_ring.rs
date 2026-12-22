@@ -1,8 +1,8 @@
 use crate::{FrameError, TracedCanonicalFrame};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub const MAX_CONSUMERS: usize = 8;
-/// Revision 3 changes the data-slot ABI from the old non-atomic frame layout.
-pub const SHM_MAGIC_SPMR: u64 = 0x564c_5853_504d_5233;
+/// Revision 4 starts POSIX payload slots at a page boundary.
+pub const SHM_MAGIC_SPMR: u64 = 0x564c_5853_504d_5234;
 pub const MAX_CAPACITY: usize = 1 << 18;
 #[repr(usize)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
