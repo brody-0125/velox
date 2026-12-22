@@ -1,0 +1,29 @@
+{
+  "manifest_version": 1,
+  "interface": "velox.local_diag.canonical_observation",
+  "version": {
+    "major": 1,
+    "minor": 0
+  },
+  "provider": "local_diag_cli",
+  "consumer": "check_diag_compat",
+  "timing": {
+    "clock": "local_boottime_ns",
+    "delivery_deadline": "none"
+  },
+  "grade": "offline_lab_only",
+  "required_fields": {
+    "kind": "canonical_observation",
+    "canon_signal": "string",
+    "signal_id": "u32_nonzero",
+    "frame_seq": "u64",
+    "ingest_boot_ns": "u64",
+    "ingest_age_ns": "u64",
+    "signal_quality": "quality",
+    "value": "number_or_null",
+    "time_trusted": "bool",
+    "reported_overruns": "u64",
+    "transport_mode": "listen_only"
+  },
+  "optional_fields": {}
+}
