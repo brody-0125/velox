@@ -1,5 +1,7 @@
 //! Offline release-evidence verification. This crate does not install software,
 //! issue vehicle commands, change boot slots, or control a production trust store.
+pub mod local_policy;
+
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -21,6 +23,7 @@ pub enum Error {
     Signature,
     Digest,
     Revoked,
+    Retiring,
     TimeUnknown,
     Expired,
     WrongRole,
@@ -30,6 +33,7 @@ pub enum Error {
     Limit,
     Decode,
     Io,
+    DurabilityUnknown,
     Ledger,
 }
 
@@ -101,6 +105,7 @@ pub enum KeyStatus {
 pub enum KeyRole {
     ReleaseEvidence,
     WasmCompiler,
+    LocalPolicy,
 }
 pub struct TrustKey {
     pub id: String,
@@ -337,15 +342,7 @@ impl AuditLedger {
         self.directory.join("audit-ledger.json")
     }
     fn lock(&self) -> Result<File, Error> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.directory.join("audit-ledger.lock"))
-            .map_err(|_| Error::Io)?;
-        file.lock().map_err(|_| Error::Io)?;
-        Ok(file)
+        lock_file(&self.directory.join("audit-ledger.lock"))
     }
     fn read(&self) -> Result<Ledger, Error> {
         let mut bytes = Vec::new();
@@ -368,25 +365,19 @@ impl AuditLedger {
         if bytes.len() > MAX_LEDGER {
             return Err(Error::Limit);
         }
-        // The lock is a separate inode. A stale temporary file is never evidence.
-        let temp = self.directory.join("audit-ledger.pending");
-        match fs::remove_file(&temp) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(Error::Io),
-        }
-        let mut f = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temp)
-            .map_err(|_| Error::Io)?;
-        f.write_all(&bytes)
-            .and_then(|_| f.sync_all())
-            .map_err(|_| Error::Io)?;
-        fs::rename(&temp, self.path()).map_err(|_| Error::Io)?;
-        File::open(&self.directory)
-            .and_then(|d| d.sync_all())
-            .map_err(|_| Error::Io)
+        persist_atomic(
+            &self.directory,
+            &self.directory.join("audit-ledger.pending"),
+            &self.path(),
+            &bytes,
+        )
+        .map_err(|err| {
+            if err == Error::DurabilityUnknown {
+                Error::Io
+            } else {
+                err
+            }
+        })
     }
     /// Counters may jump forward but never backwards. Nonces stay recorded until
     /// bounded storage fills; no automatic eviction or rollback to old backups.
@@ -404,6 +395,39 @@ impl AuditLedger {
         ledger.seen.insert(pair);
         self.persist(&ledger)
     }
+}
+
+fn lock_file(path: &Path) -> Result<File, Error> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|_| Error::Io)?;
+    file.lock().map_err(|_| Error::Io)?;
+    Ok(file)
+}
+
+fn persist_atomic(directory: &Path, temp: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    // The caller holds a separate lock inode. Pending state is never evidence.
+    match fs::remove_file(temp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(Error::Io),
+    }
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(temp)
+        .map_err(|_| Error::Io)?;
+    file.write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| Error::Io)?;
+    fs::rename(temp, path).map_err(|_| Error::Io)?;
+    File::open(directory)
+        .and_then(|parent| parent.sync_all())
+        .map_err(|_| Error::DurabilityUnknown)
 }
 
 #[derive(Debug, Serialize)]
