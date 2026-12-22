@@ -1,5 +1,6 @@
 //! Offline release-evidence verification. This crate does not install software,
 //! issue vehicle commands, change boot slots, or control a production trust store.
+pub mod compatibility_report;
 pub mod local_policy;
 
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -106,6 +107,7 @@ pub enum KeyRole {
     ReleaseEvidence,
     WasmCompiler,
     LocalPolicy,
+    CompatibilityEvidence,
 }
 pub struct TrustKey {
     pub id: String,
