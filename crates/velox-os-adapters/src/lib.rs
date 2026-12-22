@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+
+pub mod clock;
 use std::{
     fs,
     path::{Path, PathBuf},
