@@ -1,4 +1,7 @@
 use super::*;
+use crate::lifecycle::{
+    service_state, DependencyHealth, RecoveryBudget, RecoveryDecision, ServiceState,
+};
 use std::{
     io::Write,
     path::PathBuf,
@@ -57,7 +60,66 @@ fn positive_count(v: &str) -> io::Result<usize> {
     }
     Ok(n)
 }
+fn report_service_state(role: &str, state: ServiceState) {
+    let _ = writeln!(
+        io::stderr().lock(),
+        "{}",
+        json!({"kind":"service_lifecycle","role":role,"state":state.label()})
+    );
+}
+
+fn attach_observer(name: &str, slot: ConsumerSlot, role: &str) -> io::Result<PosixSpmrMapping> {
+    let started = Instant::now();
+    let seed = role
+        .bytes()
+        .fold(u64::from(std::process::id()), |seed, byte| {
+            seed.wrapping_mul(31).wrapping_add(u64::from(byte))
+        });
+    let mut budget = RecoveryBudget::startup(seed);
+    loop {
+        match PosixSpmrMapping::open_consumer(name, slot) {
+            Ok(mapping) => return Ok(mapping),
+            // Only wait for a producer that has not created its object yet.
+            // Invalid layouts, permission errors and duplicate leases fail immediately.
+            Err(RingError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_error(e)),
+        }
+        let mut decision = budget.failed(started.elapsed());
+        loop {
+            match decision {
+                RecoveryDecision::WaitUntil(due) => {
+                    std::thread::sleep(due.saturating_sub(started.elapsed()));
+                    decision = budget.poll(started.elapsed());
+                }
+                RecoveryDecision::Attempt => break,
+                RecoveryDecision::Exhausted => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "required shared-memory dependency unavailable after three retries",
+                    ));
+                }
+                RecoveryDecision::ClockRegression => {
+                    return Err(io_error("observer monotonic clock regressed"));
+                }
+            }
+        }
+    }
+}
+
 pub fn run(args: &[String]) -> io::Result<()> {
+    let role = args.first().map(String::as_str);
+    let observer = role.filter(|r| matches!(*r, "sentinel" | "spool" | "metrics" | "diag"));
+    if let Some(role) = observer {
+        report_service_state(role, ServiceState::Starting);
+    }
+    let result = run_inner(args);
+    if let (Some(role), Err(_)) = (observer, &result) {
+        report_service_state(role, ServiceState::Failed);
+    }
+    result
+}
+
+fn run_inner(args: &[String]) -> io::Result<()> {
     let role = args
         .first()
         .map(String::as_str)
@@ -69,7 +131,9 @@ pub fn run(args: &[String]) -> io::Result<()> {
         return PosixSpmrMapping::unlink_after_shutdown(&args[1]).map_err(io_error);
     }
     if args.len() < 7 {
-        return Err(io_error("usage: velox_runtime ROLE SHM CANONICAL_YAML MAX_FRAMES IDLE_MS PRIMARY_DIR FALLBACK_DIR [wasm WASM | aot NATIVE MANIFEST SIG KEY]"));
+        return Err(io_error(
+            "usage: velox_runtime ROLE SHM CANONICAL_YAML MAX_FRAMES IDLE_MS PRIMARY_DIR FALLBACK_DIR [wasm WASM | aot NATIVE MANIFEST SIG KEY]",
+        ));
     }
     let slot = match role {
         "sentinel" => ConsumerSlot::SignalSentinel,
@@ -101,7 +165,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
             _ => {
                 return Err(io_error(
                     "expected supported sentinel module mode and files",
-                ))
+                ));
             }
         })
     } else {
@@ -110,7 +174,12 @@ pub fn run(args: &[String]) -> io::Result<()> {
         }
         None
     };
-    let mut ring = PosixSpmrMapping::open_consumer(&args[1], slot).map_err(io_error)?;
+    let mut ring = attach_observer(&args[1], slot, role)?;
+    let ring_health = DependencyHealth {
+        required: true,
+        available: true,
+    };
+    report_service_state(role, service_state(false, false, &[ring_health]));
     let histogram = LatencyHistogramNs::new();
     let sampler = AdaptiveEdgeSampler::new(500);
     let (mut sampled, mut immediate) = (0u64, 0u64);
@@ -130,6 +199,14 @@ pub fn run(args: &[String]) -> io::Result<()> {
                     let observation = observe(&catalog, host, &frame, now, lost)?;
                     record = serde_json::to_value(&observation)?;
                     if observation.newly_quarantined {
+                        let policy_score = DependencyHealth {
+                            required: false,
+                            available: false,
+                        };
+                        report_service_state(
+                            role,
+                            service_state(true, false, &[ring_health, policy_score]),
+                        );
                         queue.append_security_audit(&json!({"event":"wasm_quarantine_observed","frame_seq":frame.frame_seq,
                           "rule_revision":observation.rule_revision,"fallback_observed":true,"ingest_boot_ns":frame.ingest_boot_ns}))?;
                     }
