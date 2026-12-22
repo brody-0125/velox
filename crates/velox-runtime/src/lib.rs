@@ -260,3 +260,5 @@ pub fn load_wasm(path: &Path) -> io::Result<PooledWasmHost> {
 
 #[cfg(all(target_os = "linux", target_has_atomic = "64"))]
 pub mod cli;
+
+pub mod lifecycle;

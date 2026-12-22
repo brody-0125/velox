@@ -87,6 +87,25 @@ fn child_fixture() {
         return;
     };
     let mut c = PosixSpmrMapping::open_consumer(&n, ConsumerSlot::MetricsExporter).unwrap();
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    let shm_path = format!("/dev/shm{n}");
+    let mut mappings: Vec<_> = maps
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_ascii_whitespace();
+            let (start, end) = fields.next()?.split_once('-')?;
+            let len =
+                usize::from_str_radix(end, 16).ok()? - usize::from_str_radix(start, 16).ok()?;
+            let permissions = fields.next()?;
+            let offset = usize::from_str_radix(fields.next()?, 16).ok()?;
+            (fields.nth(2)? == shm_path).then_some((offset, permissions, len))
+        })
+        .collect();
+    mappings.sort_unstable();
+    let [(0, "rw-s", control_len), (payload_offset, "r--s", _)] = mappings.as_slice() else {
+        panic!("unexpected shared-memory mappings: {mappings:?}");
+    };
+    assert_eq!(control_len, payload_offset);
     println!("VELOX_CHILD_READY");
     let mut prev = None;
     for _ in 0..200000 {
