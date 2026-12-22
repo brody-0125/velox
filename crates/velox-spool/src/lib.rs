@@ -9,7 +9,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 pub mod compressed_spool;
+mod write_budget;
 pub use compressed_spool::CompressedSpoolWriter;
+use write_budget::{pending_prefix, WriteBudget};
+pub use write_budget::{SpoolWriteLimits, SpoolWriteStats};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpoolClass {
@@ -76,11 +79,13 @@ fn stamp() -> String {
 struct WriteFailure {
     error: io::Error,
     committed: bool,
+    disallow_fallback: bool,
 }
 fn fail(e: io::Error) -> WriteFailure {
     WriteFailure {
         error: e,
         committed: false,
+        disallow_fallback: false,
     }
 }
 fn sync_dir(dir: &Path) -> io::Result<()> {
@@ -89,15 +94,27 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
 /// Each atomic replacement either retains the old file or installs a complete new file.
 /// A post-rename sync failure is ambiguous and never causes automatic fallback.
 fn atomic_replace(
+    class: SpoolClass,
     dir: &Path,
     target: &Path,
     data: &[u8],
     durable: bool,
 ) -> Result<(), WriteFailure> {
-    let tmp = dir.join(format!(".pending-{}", stamp()));
+    atomic_replace_with(class, dir, target, data, durable, File::write_all)
+}
+
+fn atomic_replace_with(
+    class: SpoolClass,
+    dir: &Path,
+    target: &Path,
+    data: &[u8],
+    durable: bool,
+    write_data: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
+) -> Result<(), WriteFailure> {
+    let tmp = dir.join(format!("{}{}", pending_prefix(class), stamp()));
     let prep = (|| {
         let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        f.write_all(data)?;
+        write_data(&mut f, data)?;
         if durable {
             f.sync_all()?;
         }
@@ -115,6 +132,7 @@ fn atomic_replace(
         sync_dir(dir).map_err(|e| WriteFailure {
             error: e,
             committed: true,
+            disallow_fallback: true,
         })?;
     }
     Ok(())
@@ -138,10 +156,14 @@ fn no_space() -> io::Error {
         "spool capacity exhausted; no unacknowledged data is pruned",
     )
 }
+type Replace = fn(SpoolClass, &Path, &Path, &[u8], bool) -> Result<(), WriteFailure>;
+
 pub struct PersistentTelemetryQueue {
     primary_dir: PathBuf,
     fallback_dir: PathBuf,
     policy: SpoolRetentionPolicy,
+    budget: Option<WriteBudget>,
+    replace: Replace,
     pub fallback_active: bool,
     pub recovered_records: u64,
 }
@@ -171,10 +193,47 @@ impl PersistentTelemetryQueue {
             primary_dir,
             fallback_dir,
             policy,
+            budget: None,
+            replace: atomic_replace,
             fallback_active,
             recovered_records: 0,
         }
     }
+    /// Enable per-class budgets for a queue that exclusively owns both directories.
+    /// The limits account for staged copies before a rename and apply on recovery.
+    pub fn with_write_limits(mut self, limits: SpoolWriteLimits) -> io::Result<Self> {
+        if self.budget.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "spool write limits already enabled",
+            ));
+        }
+        self.budget = Some(WriteBudget::new(limits)?);
+        Ok(self)
+    }
+
+    pub fn write_stats(&self) -> Option<SpoolWriteStats> {
+        self.budget.as_ref().map(|b| b.stats)
+    }
+
+    fn put(
+        &mut self,
+        class: SpoolClass,
+        dir: &Path,
+        target: &Path,
+        bytes: &[u8],
+        durable: bool,
+    ) -> Result<(), WriteFailure> {
+        if let Some(budget) = &mut self.budget {
+            budget.admit(dir, class, bytes.len() as u64)?;
+        }
+        let result = (self.replace)(class, dir, target, bytes, durable);
+        if let (Err(_), Some(budget)) = (&result, &mut self.budget) {
+            budget.stats.write_failures = budget.stats.write_failures.saturating_add(1);
+        }
+        result
+    }
+
     pub fn append_security_audit(&mut self, record: &Value) -> io::Result<()> {
         self.append_record(SpoolClass::SecurityAudit, record, Some(true))
     }
@@ -201,19 +260,19 @@ impl PersistentTelemetryQueue {
         // An override cannot disable a critical record's durability contract.
         let durable = class.requires_immediate_fsync() || override_sync.unwrap_or(false);
         if !self.fallback_active {
-            match self.write_with_rotation(&self.primary_dir, class, &bytes, durable) {
+            match self.write_with_rotation(&self.primary_dir.clone(), class, &bytes, durable) {
                 Ok(()) => return Ok(()),
-                Err(e) if e.committed => return Err(e.error),
+                Err(e) if e.committed || e.disallow_fallback => return Err(e.error),
                 Err(_) => {
                     self.fallback_active = true;
                 }
             }
         }
-        self.write_with_rotation(&self.fallback_dir, class, &bytes, durable)
+        self.write_with_rotation(&self.fallback_dir.clone(), class, &bytes, durable)
             .map_err(|e| e.error)
     }
     fn write_with_rotation(
-        &self,
+        &mut self,
         dir: &Path,
         class: SpoolClass,
         line: &[u8],
@@ -232,14 +291,14 @@ impl PersistentTelemetryQueue {
             if size.saturating_add(line.len() as u64) <= self.policy.max_file_bytes {
                 let mut bytes = fs::read(active).map_err(fail)?;
                 bytes.extend_from_slice(line);
-                return atomic_replace(dir, active, &bytes, durable);
+                return self.put(class, dir, active, &bytes, durable);
             }
         }
         if paths.len() >= self.policy.max_rotated_files.saturating_add(1) {
             return Err(fail(no_space()));
         }
         let target = dir.join(format!("{}.{}", class.file_name(), stamp()));
-        atomic_replace(dir, &target, line, durable)
+        self.put(class, dir, &target, line, durable)
     }
     pub fn try_recover_from_tmpfs(&mut self) -> io::Result<u64> {
         if self.primary_dir == self.fallback_dir {
@@ -293,7 +352,8 @@ impl PersistentTelemetryQueue {
                     {
                         return Err(no_space());
                     }
-                    atomic_replace(&self.primary_dir, &dst, &bytes, true).map_err(|e| e.error)?;
+                    self.put(class, &self.primary_dir.clone(), &dst, &bytes, true)
+                        .map_err(|e| e.error)?;
                 }
                 sync_dir(&self.primary_dir)?;
                 fs::remove_file(&src)?;
@@ -400,6 +460,151 @@ mod tests {
         assert!(q.append_security_audit(&json!({"long":"value"})).is_err());
         assert!(!p.exists());
         assert!(!f.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn limits(class_bytes: [u64; 6], max_attempt_bytes: u64) -> SpoolWriteLimits {
+        SpoolWriteLimits {
+            class_bytes,
+            max_attempt_bytes,
+            window: std::time::Duration::from_secs(60),
+        }
+    }
+
+    #[test]
+    fn class_quota_preserves_other_classes_and_counts_staging() {
+        let (root, p, f) = roots();
+        let mut q = PersistentTelemetryQueue::new(&p, &f)
+            .with_write_limits(limits([25; 6], 100))
+            .unwrap();
+        q.append_record(SpoolClass::ShortRaw, &json!({"seq":1}), None)
+            .unwrap();
+        let e = q
+            .append_record(SpoolClass::ShortRaw, &json!({"seq":2}), None)
+            .unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::StorageFull);
+        assert!(!q.fallback_active && !f.exists());
+        q.append_security_audit(&json!({"seq":3})).unwrap();
+        let stored = q.segment_paths(SpoolClass::ShortRaw).unwrap();
+        assert_eq!(fs::read(&stored[0]).unwrap(), b"{\"seq\":1}\n");
+        assert_eq!(
+            q.write_stats().unwrap(),
+            SpoolWriteStats {
+                attempted_bytes: 20,
+                quota_rejections: 1,
+                ..Default::default()
+            }
+        );
+        let mut reopen = PersistentTelemetryQueue::new(&p, &f)
+            .with_write_limits(limits([25; 6], 100))
+            .unwrap();
+        assert_eq!(
+            reopen
+                .append_record(SpoolClass::ShortRaw, &json!({"seq":4}), None)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::StorageFull
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn write_rate_counts_full_replacement_and_refuses_without_fallback() {
+        let (root, p, f) = roots();
+        let mut q = PersistentTelemetryQueue::new(&p, &f)
+            .with_write_limits(limits([100; 6], 30))
+            .unwrap();
+        q.append_security_audit(&json!({"seq":1})).unwrap();
+        q.append_security_audit(&json!({"seq":2})).unwrap();
+        let e = q.append_security_audit(&json!({"seq":3})).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
+        assert!(!f.exists());
+        assert_eq!(
+            q.write_stats().unwrap(),
+            SpoolWriteStats {
+                attempted_bytes: 30,
+                rate_rejections: 1,
+                ..Default::default()
+            }
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn synthetic_disk_full(
+        class: SpoolClass,
+        dir: &Path,
+        target: &Path,
+        data: &[u8],
+        durable: bool,
+    ) -> Result<(), WriteFailure> {
+        atomic_replace_with(class, dir, target, data, durable, |file, data| {
+            if dir.ends_with("primary") {
+                file.write_all(&data[..1])?;
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+            file.write_all(data)
+        })
+    }
+
+    #[test]
+    fn partial_disk_full_charges_attempt_and_cleans_temporary_file() {
+        let (root, p, f) = roots();
+        let mut q = PersistentTelemetryQueue::new(&p, &f)
+            .with_write_limits(limits([100; 6], 20))
+            .unwrap();
+        q.replace = synthetic_disk_full;
+        q.append_security_audit(&json!({"seq":1})).unwrap();
+        assert!(q.fallback_active);
+        assert_eq!(fs::read_dir(&p).unwrap().count(), 0);
+        let stored = q.segment_paths(SpoolClass::SecurityAudit).unwrap();
+        assert_eq!(fs::read(&stored[0]).unwrap(), b"{\"seq\":1}\n");
+        assert_eq!(
+            q.write_stats().unwrap(),
+            SpoolWriteStats {
+                attempted_bytes: 20,
+                write_failures: 1,
+                ..Default::default()
+            }
+        );
+        let e = q.try_recover_from_tmpfs().unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(q.segment_paths(SpoolClass::SecurityAudit).unwrap(), stored);
+        drop(q);
+        let mut q = PersistentTelemetryQueue::new(&p, &f)
+            .with_write_limits(limits([100; 6], 20))
+            .unwrap();
+        assert_eq!(q.try_recover_from_tmpfs().unwrap(), 1);
+        assert_eq!(q.write_stats().unwrap().attempted_bytes, 10);
+        assert_eq!(q.try_recover_from_tmpfs().unwrap(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pending_bytes_are_counted_without_becoming_visible_records() {
+        let (root, p, f) = roots();
+        fs::create_dir(&p).unwrap();
+        fs::write(
+            p.join(format!(
+                "{}leftover",
+                pending_prefix(SpoolClass::SecurityAudit)
+            )),
+            b"0123456789",
+        )
+        .unwrap();
+        let mut q = PersistentTelemetryQueue::new(&p, &f)
+            .with_write_limits(limits([19; 6], 30))
+            .unwrap();
+        assert_eq!(
+            q.append_security_audit(&json!({"seq":1}))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::StorageFull
+        );
+        assert!(q
+            .segment_paths(SpoolClass::SecurityAudit)
+            .unwrap()
+            .is_empty());
+        assert_eq!(q.write_stats().unwrap().attempted_bytes, 0);
         fs::remove_dir_all(root).unwrap();
     }
 }
