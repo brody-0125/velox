@@ -75,7 +75,7 @@ fn attach_observer(name: &str, slot: ConsumerSlot, role: &str) -> io::Result<Pos
         .fold(u64::from(std::process::id()), |seed, byte| {
             seed.wrapping_mul(31).wrapping_add(u64::from(byte))
         });
-    let mut budget = RecoveryBudget::new(seed);
+    let mut budget = RecoveryBudget::startup(seed);
     loop {
         match PosixSpmrMapping::open_consumer(name, slot) {
             Ok(mapping) => return Ok(mapping),

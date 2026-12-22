@@ -60,6 +60,7 @@ pub enum RecoveryDecision {
 
 pub struct RecoveryBudget {
     attempts: VecDeque<Duration>,
+    remaining: Option<usize>,
     next_at: Duration,
     last: Duration,
     failures: u32,
@@ -73,11 +74,25 @@ impl RecoveryBudget {
     pub fn new(seed: u64) -> Self {
         Self {
             attempts: VecDeque::new(),
+            remaining: None,
             next_at: Duration::ZERO,
             last: Duration::ZERO,
             failures: 0,
             seed,
         }
+    }
+
+    /// During one observer startup, enforce an absolute cap as well as the
+    /// rolling window so a long scheduling pause never refunds a retry.
+    pub fn startup(seed: u64) -> Self {
+        Self {
+            remaining: Some(Self::LIMIT),
+            ..Self::new(seed)
+        }
+    }
+
+    fn exhausted(&self) -> bool {
+        self.remaining == Some(0) || self.attempts.len() == Self::LIMIT
     }
 
     fn advance(&mut self, now: Duration) -> bool {
@@ -111,7 +126,7 @@ impl RecoveryBudget {
         if !self.advance(now) {
             return RecoveryDecision::ClockRegression;
         }
-        if self.attempts.len() == Self::LIMIT {
+        if self.exhausted() {
             return RecoveryDecision::Exhausted;
         }
         let Some(next) = now.checked_add(self.delay()) else {
@@ -127,13 +142,16 @@ impl RecoveryBudget {
         if !self.advance(now) {
             return RecoveryDecision::ClockRegression;
         }
-        if self.attempts.len() == Self::LIMIT {
+        if self.exhausted() {
             return RecoveryDecision::Exhausted;
         }
         if now < self.next_at {
             return RecoveryDecision::WaitUntil(self.next_at);
         }
         self.attempts.push_back(now);
+        if let Some(remaining) = &mut self.remaining {
+            *remaining -= 1;
+        }
         RecoveryDecision::Attempt
     }
 
@@ -207,6 +225,26 @@ mod tests {
         assert_eq!(
             same_seed.failed(Duration::ZERO),
             other.failed(Duration::ZERO)
+        );
+    }
+
+    #[test]
+    fn startup_never_refunds_attempts_after_long_pauses() {
+        let mut budget = RecoveryBudget::startup(17);
+        for elapsed in [0, 60, 120] {
+            let RecoveryDecision::WaitUntil(due) = budget.failed(Duration::from_secs(elapsed))
+            else {
+                panic!("expected retry deadline");
+            };
+            assert_eq!(budget.poll(due), RecoveryDecision::Attempt);
+        }
+        assert_eq!(
+            budget.failed(Duration::from_secs(180)),
+            RecoveryDecision::Exhausted
+        );
+        assert_eq!(
+            budget.poll(Duration::from_secs(180)),
+            RecoveryDecision::Exhausted
         );
     }
 

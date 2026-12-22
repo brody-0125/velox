@@ -18,8 +18,9 @@ three times after delays of 100, 200, and 400 ms, each with deterministic
 jitter of up to 10% of its nominal delay. Permission, invalid layout, and
 duplicate lease errors fail immediately. The retry helper accepts elapsed time
 from a monotonic clock. It counts retry attempts in a rolling ten-second
-window. A successful recovery can reset the delay without refunding recent
-attempts. The CLI uses this helper only during startup; it does not restart
+window. Startup also has a hard cap of three retries even if a scheduling
+pause outlasts that window. A successful recovery can reset the delay without
+refunding retries. The CLI uses this helper only during startup; it does not restart
 processes or rebind to a new shared-memory generation.
 
 Run `cargo test --locked --offline -p velox-runtime --test lifecycle_cli`
