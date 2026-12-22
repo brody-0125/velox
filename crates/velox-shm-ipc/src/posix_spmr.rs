@@ -13,6 +13,36 @@ use std::{
 
 const INIT_LOCK: i64 = 0;
 const PRODUCER_LOCK: i64 = 1;
+const GENERATION_LOCK: i64 = 2 + crate::MAX_CONSUMERS as i64;
+
+struct GenerationGuard<'a>(&'a OwnedFd);
+
+impl<'a> GenerationGuard<'a> {
+    fn new(fd: &'a OwnedFd, kind: libc::c_short) -> Result<Self, RingError> {
+        lock(fd, GENERATION_LOCK, kind).map_err(|error| match error {
+            RingError::LeaseHeld => RingError::Busy,
+            other => other,
+        })?;
+        Ok(Self(fd))
+    }
+}
+impl Drop for GenerationGuard<'_> {
+    fn drop(&mut self) {
+        // This open description and its lock remain live until this guard drops.
+        let _ = lock(self.0, GENERATION_LOCK, libc::F_UNLCK as _);
+    }
+}
+
+/// Result of moving a consumer's durable slot cursor to the active generation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RebindReport {
+    pub previous: u64,
+    pub current: u64,
+    /// Unconsumed tickets before generation start, including already overwritten ones.
+    pub discarded: u64,
+    /// Cumulative generation discards for this slot and object.
+    pub total_discarded: u64,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
     Producer,
@@ -167,7 +197,7 @@ impl Drop for Mapping {
 pub struct PosixSpmrMapping {
     control: Mapping,
     payload: Mapping,
-    _fd: OwnedFd,
+    fd: OwnedFd,
     cap: usize,
     role: Role,
     reported_drops: u64,
@@ -199,7 +229,7 @@ impl PosixSpmrMapping {
             Ok(Self {
                 control,
                 payload,
-                _fd: fd,
+                fd,
                 cap: capacity,
                 role: Role::Producer,
                 reported_drops: 0,
@@ -214,6 +244,37 @@ impl PosixSpmrMapping {
     pub fn open_producer(name: &str) -> Result<Self, RingError> {
         Self::attach(name, Role::Producer)
     }
+    /// Restart on the same object, fencing all pre-restart tickets. Both role and
+    /// generation locks must be obtainable; retry Busy without changing the name.
+    pub fn open_producer_new_generation(name: &str) -> Result<Self, RingError> {
+        let producer = Self::open_producer(name)?;
+        {
+            let _guard = GenerationGuard::new(&producer.fd, libc::F_WRLCK as _)?;
+            let h = producer.control.header();
+            let next = h
+                .generation
+                .load(Ordering::SeqCst)
+                .checked_add(1)
+                .ok_or(RingError::SequenceExhausted)?;
+            // Publish only after writing the inactive boundary. A producer that
+            // exits between these stores leaves the active generation intact.
+            h.generation_start[(next & 1) as usize]
+                .store(h.head.0.load(Ordering::SeqCst), Ordering::SeqCst);
+            h.generation.store(next, Ordering::SeqCst);
+        }
+        Ok(producer)
+    }
+
+    /// The allocated byte budget including one control page and all payload slots.
+    pub fn mapped_bytes(&self) -> usize {
+        self.control.len + self.payload.len
+    }
+
+    /// Check the published generation without changing the slot cursor.
+    pub fn generation(&self) -> u64 {
+        self.control.header().generation.load(Ordering::SeqCst)
+    }
+
     pub fn open_consumer(name: &str, slot: ConsumerSlot) -> Result<Self, RingError> {
         Self::attach(name, Role::Consumer(slot.index()))
     }
@@ -248,18 +309,19 @@ impl PosixSpmrMapping {
             }
         };
         lock(&fd, offset, libc::F_WRLCK as _)?;
+        // An attacher may have opened its descriptor before shutdown unlinked
+        // the name. Match it to a fresh descriptor while the init lease is held.
+        // For consumers, O_RDONLY also prevents upgrading the payload VMA.
+        let read_fd = open(&name, false, false)?;
+        let read_stat = checked_stat(&read_fd)?;
+        if (stat.st_dev, stat.st_ino, stat.st_size)
+            != (read_stat.st_dev, read_stat.st_ino, read_stat.st_size)
+        {
+            return Err(RingError::InvalidLayout);
+        }
         let payload = if role == Role::Producer {
             Mapping::map(&fd, len - control_len, control_len, true)?
         } else {
-            // An O_RDONLY descriptor also keeps this shared VMA from acquiring write
-            // permission. Confirm it names the same object as the leased control fd.
-            let read_fd = open(&name, false, false)?;
-            let read_stat = checked_stat(&read_fd)?;
-            if (stat.st_dev, stat.st_ino, stat.st_size)
-                != (read_stat.st_dev, read_stat.st_ino, read_stat.st_size)
-            {
-                return Err(RingError::InvalidLayout);
-            }
             Mapping::map(&read_fd, len - control_len, control_len, false)?
         };
         lock(&fd, INIT_LOCK, libc::F_UNLCK as _)?;
@@ -270,7 +332,7 @@ impl PosixSpmrMapping {
         Ok(Self {
             control,
             payload,
-            _fd: fd,
+            fd,
             cap,
             role,
             reported_drops,
@@ -282,21 +344,95 @@ impl PosixSpmrMapping {
         }
         publish(self.control.header(), self.payload.slots(self.cap), frame)
     }
+    /// Return cumulative generation discards, distinct from overwrite/full counts.
+    /// A reopened slot goes through the same redo path as pop or rebind.
+    pub fn generation_discards(&mut self, slot: ConsumerSlot) -> Result<u64, RingError> {
+        let id = self.check_slot(slot)?;
+        let _guard = GenerationGuard::new(&self.fd, libc::F_RDLCK as _)?;
+        let h = self.control.header();
+        Self::complete_rebind(h, id);
+        Ok(h.bindings[id].discarded.load(Ordering::SeqCst))
+    }
+
+    /// Explicitly discard pre-generation backlog and bind the leased slot.
+    /// Repeating or reopening after this operation does not report the same delta.
+    pub fn rebind(&mut self, slot: ConsumerSlot) -> Result<Option<RebindReport>, RingError> {
+        let id = self.check_slot(slot)?;
+        let _guard = GenerationGuard::new(&self.fd, libc::F_RDLCK as _)?;
+        let h = self.control.header();
+        Self::complete_rebind(h, id);
+        let binding = &h.bindings[id];
+        let previous = binding.generation.load(Ordering::SeqCst);
+        let current = h.generation.load(Ordering::SeqCst);
+        if previous == current {
+            return Ok(None);
+        }
+        let start = h.generation_start[(current & 1) as usize].load(Ordering::SeqCst);
+        let tail = h.tails[id].0.load(Ordering::SeqCst);
+        let discarded = start.checked_sub(tail).ok_or(RingError::InvalidLayout)?;
+        let total_discarded = binding
+            .discarded
+            .load(Ordering::SeqCst)
+            .checked_add(discarded)
+            .ok_or(RingError::SequenceExhausted)?;
+        binding.pending_tail.store(start, Ordering::SeqCst);
+        binding
+            .pending_discarded
+            .store(total_discarded, Ordering::SeqCst);
+        binding.pending_generation.store(current, Ordering::SeqCst);
+        Self::complete_rebind(h, id);
+        Ok(Some(RebindReport {
+            previous,
+            current,
+            discarded,
+            total_discarded,
+        }))
+    }
+
+    fn check_slot(&self, slot: ConsumerSlot) -> Result<usize, RingError> {
+        let id = slot.index();
+        if self.role != Role::Consumer(id) {
+            return Err(RingError::WrongRole);
+        }
+        Ok(id)
+    }
+
+    fn complete_rebind(h: &Header, id: usize) {
+        let binding = &h.bindings[id];
+        let pending = binding.pending_generation.load(Ordering::SeqCst);
+        if pending != 0 {
+            // Absolute values make this idempotent if the prior slot holder
+            // exited after applying only a subset of these stores.
+            h.tails[id].0.store(
+                binding.pending_tail.load(Ordering::SeqCst),
+                Ordering::SeqCst,
+            );
+            binding.discarded.store(
+                binding.pending_discarded.load(Ordering::SeqCst),
+                Ordering::SeqCst,
+            );
+            binding.generation.store(pending, Ordering::SeqCst);
+            binding.pending_generation.store(0, Ordering::SeqCst);
+        }
+    }
+
     pub fn pop_frame_for(
         &mut self,
         slot: ConsumerSlot,
     ) -> Result<Option<(TracedCanonicalFrame, u64)>, RingError> {
-        if self.role != Role::Consumer(slot.index()) {
-            return Err(RingError::WrongRole);
+        let id = self.check_slot(slot)?;
+        let _guard = GenerationGuard::new(&self.fd, libc::F_RDLCK as _)?;
+        let h = self.control.header();
+        Self::complete_rebind(h, id);
+        let previous = h.bindings[id].generation.load(Ordering::SeqCst);
+        let current = h.generation.load(Ordering::SeqCst);
+        if previous != current {
+            return Err(RingError::RebindRequired { previous, current });
         }
-        let next = consume(
-            self.control.header(),
-            self.payload.slots(self.cap),
-            slot.index(),
-        )?;
+        let next = consume(h, self.payload.slots(self.cap), id)?;
         Ok(next.map(|(frame, _)| {
-            let total = self.overrun_count(slot);
-            let skipped = if self.control.header().mode == 1 {
+            let total = h.drops[id].0.load(Ordering::Relaxed);
+            let skipped = if h.mode == 1 {
                 total.saturating_sub(self.reported_drops)
             } else {
                 0
@@ -332,51 +468,113 @@ mod tests {
     use super::*;
 
     #[test]
-    fn revision_three_fixture_is_rejected_by_both_roles() {
-        struct Fixture(CString);
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                unsafe { libc::shm_unlink(self.0.as_ptr()) };
+    fn historical_layout_markers_are_rejected_without_resizing() {
+        // Reconstruct the old header prefix and slot offsets. This fixture
+        // does not depend on a prior binary or preserve a historical capture.
+        let legacy_header_bytes = std::mem::offset_of!(Header, generation);
+        let page = control_len().unwrap();
+        let cap = (page / size_of::<AtomicFrame>()).next_power_of_two();
+        for (version, magic, payload_offset) in [
+            (3, 0x564c_5853_504d_5233, legacy_header_bytes),
+            (4, 0x564c_5853_504d_5234, page),
+        ] {
+            let name = format!("/velox-rev{version}-{}", std::process::id());
+            let cname = name_c(&name).unwrap();
+            let fd = open(&cname, true, true).unwrap();
+            let old_len = payload_offset + cap * size_of::<AtomicFrame>();
+            assert_eq!(
+                unsafe { libc::ftruncate(fd.as_raw_fd(), old_len as libc::off_t) },
+                0
+            );
+            let mapping = Mapping::map(&fd, old_len, 0, true).unwrap();
+            let mut marker = Header::new(cap, old_len, true);
+            marker.magic = magic;
+            // The fixture owns this fresh object and initializes only the
+            // common header prefix, not the new generation fields.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    std::ptr::from_ref(&marker).cast::<u8>(),
+                    mapping.ptr.as_ptr(),
+                    legacy_header_bytes,
+                );
+                let slots = mapping
+                    .ptr
+                    .as_ptr()
+                    .add(payload_offset)
+                    .cast::<AtomicFrame>();
+                for i in 0..cap {
+                    slots.add(i).write(AtomicFrame::new());
+                }
             }
+            drop(mapping);
+            assert!(matches!(
+                PosixSpmrMapping::open_producer(&name),
+                Err(RingError::InvalidLayout)
+            ));
+            assert!(matches!(
+                PosixSpmrMapping::open_consumer(&name, ConsumerSlot::SignalSentinel),
+                Err(RingError::InvalidLayout)
+            ));
+            assert_eq!(checked_stat(&fd).unwrap().st_size as usize, old_len);
+            drop(fd);
+            PosixSpmrMapping::unlink_after_shutdown(&name).unwrap();
         }
+    }
 
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let name = format!("/velox-rev3-{}-{nonce}", std::process::id());
-        let cname = name_c(&name).unwrap();
-        let fd = open(&cname, true, true).unwrap();
-        let _fixture = Fixture(cname);
-        let cap = (control_len().unwrap() / size_of::<AtomicFrame>()).next_power_of_two();
-        let old_len = size_of::<Header>() + cap * size_of::<AtomicFrame>();
-        assert_eq!(
-            unsafe { libc::ftruncate(fd.as_raw_fd(), old_len as libc::off_t) },
-            0
-        );
-        let mapping = Mapping::map(&fd, old_len, 0, true).unwrap();
-        let mut header = Header::new(cap, old_len, true);
-        header.magic = 0x564c_5853_504d_5233;
-        // The test owns this new object exclusively. Revision 3 stored slots
-        // immediately after the header, without page-width padding.
-        unsafe {
-            let header_ptr = mapping.ptr.as_ptr().cast::<Header>();
-            header_ptr.write(header);
-            let slots = header_ptr.add(1).cast::<AtomicFrame>();
-            for i in 0..cap {
-                slots.add(i).write(AtomicFrame::new());
-            }
+    #[test]
+    fn interrupted_rebind_redoes_absolute_slot_values_once() {
+        let name = format!("/velox-redo-{}", std::process::id());
+        let slot = ConsumerSlot::SignalSentinel;
+        let mut producer = PosixSpmrMapping::create(&name, 2).unwrap();
+        producer
+            .push_frame(TracedCanonicalFrame::new_root(1, 1, 1, 1, 1.0, 0, true).unwrap())
+            .unwrap();
+        drop(producer);
+        let producer = PosixSpmrMapping::open_producer_new_generation(&name).unwrap();
+        let consumer = PosixSpmrMapping::open_consumer(&name, slot).unwrap();
+        let h = consumer.control.header();
+        let b = &h.bindings[slot.index()];
+        b.pending_tail.store(1, Ordering::SeqCst);
+        b.pending_discarded.store(1, Ordering::SeqCst);
+        b.pending_generation.store(1, Ordering::SeqCst);
+        // Model interruption after a partial redo: cursor written, counter not yet written.
+        h.tails[slot.index()].0.store(1, Ordering::SeqCst);
+        drop(consumer);
+        let mut consumer = PosixSpmrMapping::open_consumer(&name, slot).unwrap();
+        assert_eq!(consumer.rebind(slot).unwrap(), None);
+        assert_eq!(consumer.generation_discards(slot).unwrap(), 1);
+        assert!(consumer.pop_frame_for(slot).unwrap().is_none());
+        drop(consumer);
+        drop(producer);
+        PosixSpmrMapping::unlink_after_shutdown(&name).unwrap();
+    }
+
+    #[test]
+    fn overlapping_consumer_prevents_generation_commit_then_allows_retry() {
+        let name = format!("/velox-gen-contention-{}", std::process::id());
+        let slot = ConsumerSlot::SignalSentinel;
+        drop(PosixSpmrMapping::create(&name, 1).unwrap());
+        let mut consumer = PosixSpmrMapping::open_consumer(&name, slot).unwrap();
+        {
+            let _in_flight = GenerationGuard::new(&consumer.fd, libc::F_RDLCK as _).unwrap();
+            assert!(matches!(
+                PosixSpmrMapping::open_producer_new_generation(&name),
+                Err(RingError::Busy)
+            ));
+            assert_eq!(consumer.generation(), 0);
         }
-        drop(mapping);
-        drop(fd);
-
+        let producer = PosixSpmrMapping::open_producer_new_generation(&name).unwrap();
+        assert_eq!(producer.generation(), 1);
         assert!(matches!(
-            PosixSpmrMapping::open_producer(&name),
-            Err(RingError::InvalidLayout)
+            consumer.pop_frame_for(slot),
+            Err(RingError::RebindRequired {
+                previous: 0,
+                current: 1
+            })
         ));
-        assert!(matches!(
-            PosixSpmrMapping::open_consumer(&name, ConsumerSlot::SignalSentinel),
-            Err(RingError::InvalidLayout)
-        ));
+        assert_eq!(consumer.rebind(slot).unwrap().unwrap().discarded, 0);
+        drop(consumer);
+        drop(producer);
+        PosixSpmrMapping::unlink_after_shutdown(&name).unwrap();
     }
 }
