@@ -19,3 +19,27 @@ On main, scheduled, and manual runs, the inventory describes the Cargo lockfile.
 The full run saves measurements from the existing in-process ring and synthetic dictionary benchmarks. The outputs are advisory runner observations, not a regression threshold, target timing check, or safety qualification. Compare only similar runner images, compilers, and workloads. Partial structured artifacts are retained after step failures when available; their presence does not turn an `ERROR` into a completed measurement. Unfiltered logs, binary dictionaries, private specifications, and raw telemetry are not uploaded; canceled or hard-timed-out jobs may not reach the upload step.
 
 See GitHub's [event and schedule rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) and [path-filter rules](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore).
+
+## Read the AS-IS / TO-BE report
+
+The evidence artifact includes `report.html` and `report.md` next to the JSON files. Download the artifact from the job summary and open the HTML file locally; it uses no scripts or external resources. The renderer runs even after a collector error where the job has not been canceled. It reports available evidence rather than changing the collector's result.
+
+TO-BE describes what the current event commit actually produced. AS-IS describes one earlier successful `main` run from the same evidence mode, when its artifact is available and verifies against the run's commit. Smoke/PR runs do not fetch previous evidence. The lookup uses read-only Actions access, checks at most one prior artifact, and falls back to an unavailable baseline on expiration, mismatched provenance, or a service problem. Existing JSON outputs remain unchanged.
+
+Historical performance deltas require two complete runs in the same mode with matching runner OS, architecture, image version, Rust compiler, benchmark source digests, measurement scope, and workload input shape. These constraints do not establish identical CPU models, hardware load, or a causal performance improvement. RustSec counts describe each run’s observation. Finding lists are compared only when both scans completed, both lists are complete, and the pinned scanner and advisory database match. A finding disappearing from a scan is not independent proof of remediation. An unavailable or incompatible baseline does not suppress current findings. The within-run dictionary section compares no-dictionary and dictionary compression on the current holdout. It is not a historical comparison. Partial, skipped, not supported, and external-review statuses do not imply target-level evidence; the release decision stays `HOLD`.
+
+To render a downloaded artifact without contacting GitHub, unpack it locally and run `python3 scripts/render_evidence_report.py PATH_TO_UNPACKED_ARTIFACT` outside an Actions job. This shows all current evidence without a historical comparison.
+
+### Performance graphs
+
+The standalone HTML adds zero-based performance bars with visible values, units, and a separate scale for each panel. Current ring graphs report latency and throughput separately. The within-run dictionary graphs compare compression output bytes and compression time separately, so smaller output does not imply faster compression. The Markdown report retains the measurement tables.
+
+Historical AS-IS / TO-BE graphs appear only when the same comparison checks used by the tables pass. Smoke runs have no performance graphs. On a failed full run, any graphs describe only retained measurements; the job and report still identify the failed stage. Missing, invalid, and entirely zero-valued panels are not plotted. A bar is a measurement, not a performance verdict or target timing evidence.
+
+### Interpret individual measurements
+
+For each stage, the report identifies what the collector checked, whether work ran, and why the stage received its status. The lab contract table explains what each `LAB-EV` row establishes. It does not turn synthetic evidence into release authorization. Compare RustSec outcomes using the recorded scanner identity and advisory DB commit. Without the same snapshot and complete results, the report shows the counts but does not infer that a code change added or removed a finding.
+
+The ring benchmark times one loop iteration per sample: frame creation by itself, or frame creation followed by one push and sequential reads from the registered slots. The displayed percentiles are cycle times in nanoseconds; throughput counts cycles per second, not reads per second. The stalled-reader case writes frames before the reader polls. It checks retained slots and overwritten frames, not timing. See [ring benchmark source](../crates/velox-shm-ipc/benches/ring_hot_path.rs).
+
+At each Zstandard level, both compressors receive the same held-out batches. The compressed byte totals exclude distribution of the trained dictionary, and the reported time sums compression calls only. Training is measured separately. A batch counts as verified when both decoders produce the original payload. See [dictionary benchmark source](../crates/velox-bridge/examples/train_local_dictionary.rs).
