@@ -20,6 +20,11 @@ AUDIT_SHA256 = "210d47f963a3570bd47645c983893bdbcb562a0cbc440d8b0aafc250bfefe118
 AUDIT_DB = "https://github.com/RustSec/advisory-db.git"
 SHA = re.compile(r"[0-9a-f]{40}")
 FIXTURE = "release/examples/campaign_vehicle_matrix.json"
+MODE_STAGES = {
+    "smoke": ("synthetic_canary",),
+    "refresh": ("synthetic_canary", "lockfile_inventory", "rustsec"),
+    "full": ("synthetic_canary", "lockfile_inventory", "rustsec", "benchmarks"),
+}
 CATALOG = {
     "synthetic_canary": [FIXTURE, "scripts/evaluate_canary_gate.py"],
     "lockfile_inventory": ["Cargo.lock", "scripts/cargo-lock-inventory.py"],
@@ -149,12 +154,14 @@ def audit_result(code, raw):
 
 def rustsec(repo, work, result):
     result.update(tool=f"cargo-audit {AUDIT_VERSION}", archive_sha256=AUDIT_SHA256, advisory_db=AUDIT_DB)
+    result["stage"] = "download_tool"
     archive = work / "audit.tgz"
     run([
         "curl", "-fLsS", "--proto", "=https", "--proto-redir", "=https", "--max-time", "90",
         "--max-filesize", "10000000", "--output", str(archive),
         f"https://github.com/RustSec/rustsec/releases/download/cargo-audit/v{AUDIT_VERSION}/{AUDIT_ASSET}.tgz",
     ], cwd=work, timeout=95)
+    result["stage"] = "verify_tool"
     if hashlib.sha256(archive.read_bytes()).hexdigest() != AUDIT_SHA256:
         raise ValueError("RustSec release digest mismatch")
     binary = work / "cargo-audit"
@@ -164,6 +171,7 @@ def rustsec(repo, work, result):
             raise ValueError("Unexpected cargo-audit archive member")
         binary.write_bytes(tar.extractfile(member).read())
     binary.chmod(0o700)
+    result["stage"] = "advisory_database"
     db = work / "advisory-db"
     run(["git", "clone", "--depth=1", AUDIT_DB, str(db)], cwd=work, timeout=75)
     commit = git(db, "rev-parse", "HEAD").decode().strip()
@@ -253,37 +261,70 @@ def benchmarks(repo, work, out, result):
         result["partial_artifact"] = bool(reports["ring"]["conditions"] or "dictionary" in reports)
     if reports["ring"]["conditions"].keys() != RING_CASES or "dictionary" not in reports:
         raise ValueError("Expected all synthetic benchmark results")
+    result.pop("partial_artifact", None)
     result["status"] = "MEASURED"
 
 
 def lab_contracts(result):
-    def observed(stage, expected):
-        return "PASS" if result[stage]["status"] == expected else "NOT_RUN"
+    outcomes = {
+        "PASS": ("PASS", "synthetic_contract_observed"),
+        "COLLECTED": ("PASS", "lockfile_inventory_collected"),
+        "NO_FINDINGS": ("PASS", "no_findings_in_scanned_snapshot"),
+        "FINDINGS": ("EXTERNAL_REVIEW", "dependency_findings_require_review"),
+        "MEASURED": ("PARTIAL", "synthetic_host_only"),
+    }
 
-    scan = result["rustsec"]["status"]
-    bench = result["benchmarks"]
+    def row(number, purpose, evidence, refs):
+        evidence_data = result[evidence]
+        status = evidence_data.get("state", evidence_data["status"])
+        if status == "ERROR":
+            reason = "collection_error"
+        else:
+            status, reason = outcomes.get(status, (status, evidence_data.get("reason")))
+        data = {
+            "id": f"LAB-EV-{number:03}", "purpose": purpose, "committed_refs": refs,
+            "evidence": evidence, "status": status, "reason": reason,
+        }
+        if evidence_data["status"] == "ERROR":
+            data.update(stage=evidence_data["stage"], error_type=evidence_data.get("error_type"))
+        if evidence_data.get("partial_artifact"):
+            data["partial_artifact"] = True
+        return data
+
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "rows": [
-            {"id": "LAB-EV-001", "purpose": "Exercise synthetic canary review and hold paths",
-             "committed_refs": CATALOG["synthetic_canary"], "evidence": "synthetic_canary",
-             "status": observed("synthetic_canary", "PASS")},
-            {"id": "LAB-EV-002", "purpose": "Inventory the event commit's Cargo lockfile",
-             "committed_refs": CATALOG["lockfile_inventory"], "evidence": "lockfile_inventory",
-             "status": observed("lockfile_inventory", "COLLECTED")},
-            {"id": "LAB-EV-003", "purpose": "Check locked Rust packages against a dated RustSec snapshot",
-             "committed_refs": CATALOG["lockfile_inventory"], "evidence": "rustsec",
-             "status": "EXTERNAL_REVIEW" if scan == "FINDINGS" else observed("rustsec", "NO_FINDINGS")},
-            {"id": "LAB-EV-004", "purpose": "Observe host-specific synthetic performance; target timing is excluded",
-             "committed_refs": CATALOG["ring_hot_path"] + CATALOG["dictionary_benchmark"],
-             "evidence": "benchmarks",
-             "status": "PARTIAL" if bench["status"] == "MEASURED" or bench.get("partial_artifact") else "NOT_RUN"},
-            {"id": "LAB-EV-005", "purpose": "Require separately collected target and HIL evidence",
-             "committed_refs": CATALOG["hil"], "evidence": "hil", "status": "EXTERNAL_REVIEW"},
-            {"id": "LAB-EV-006", "purpose": "Track the deferred SBOM separately from lockfile inventory",
-             "committed_refs": ["scripts/cargo-lock-inventory.py"], "evidence": "sbom", "status": "NOT_RUN"},
+            row(1, "Exercise synthetic canary review and hold paths",
+                "synthetic_canary", CATALOG["synthetic_canary"]),
+            row(2, "Inventory the event commit's Cargo lockfile",
+                "lockfile_inventory", CATALOG["lockfile_inventory"]),
+            row(3, "Check locked Rust packages against a dated RustSec snapshot",
+                "rustsec", CATALOG["lockfile_inventory"]),
+            row(4, "Observe host-specific synthetic performance; target timing is excluded",
+                "benchmarks", CATALOG["ring_hot_path"] + CATALOG["dictionary_benchmark"]),
+            row(5, "Require separately collected target and HIL evidence", "hil", CATALOG["hil"]),
+            row(6, "Track the deferred SBOM separately from lockfile inventory",
+                "sbom", ["scripts/cargo-lock-inventory.py"]),
         ],
     }
+
+
+def write_summary(result):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    with Path(path).open("a", encoding="utf-8") as stream:
+        stream.write("\n### Synthetic lab evidence\n\n")
+        stream.write(f"Mode: `{result['mode']}`; release decision: `HOLD`\n\n")
+        stream.write("Selected: " + ", ".join(f"`{stage}`" for stage in result["selected_stages"]) + ".\n\n")
+        stream.write("| Contract | Evidence | Status | Reason |\n| --- | --- | --- | --- |\n")
+        for row in result["lab_contract_coverage"]["rows"]:
+            reason = row["reason"]
+            if row.get("stage"):
+                reason += f" ({row['stage']})"
+            if row.get("partial_artifact") and row["status"] == "ERROR":
+                reason += "; partial artifact retained"
+            stream.write(f"| {row['id']} | {row['evidence']} | {row['status']} | {reason} |\n")
 
 
 def main(mode, out):
@@ -292,11 +333,18 @@ def main(mode, out):
     path = out / "coverage.json"
     result = {
         "scope": "public-safe synthetic lab only", "mode": mode, "release_decision": "HOLD",
-        "checkout": {"status": "NOT_RUN"}, "catalog": {},
-        "synthetic_canary": {"status": "NOT_RUN"}, "lockfile_inventory": {"status": "NOT_RUN"},
-        "rustsec": {"status": "NOT_RUN"}, "benchmarks": {"status": "NOT_RUN"},
-        "hil": {"status": "NOT_RUN"}, "sbom": {"status": "NOT_RUN"},
+        "checkout": {"status": "PENDING"}, "catalog": {},
+        "selected_stages": list(MODE_STAGES[mode]),
+        "hil": {"status": "NOT_RUN", "state": "EXTERNAL_REVIEW", "reason": "target_evidence_not_collected_by_hosted_ci"},
+        "sbom": {"status": "NOT_RUN", "state": "NOT_SUPPORTED", "reason": "component_inventory_is_not_a_product_sbom"},
     }
+    for stage in MODE_STAGES["full"]:
+        result[stage] = (
+            {"status": "NOT_RUN", "state": "PENDING", "reason": "not_started"}
+            if stage in MODE_STAGES[mode] else
+            {"status": "NOT_RUN", "state": "SKIPPED", "reason": "not_selected_in_this_mode"}
+        )
+
     def save():
         result["lab_contract_coverage"] = lab_contracts(result)
         record(path, result)
@@ -305,6 +353,8 @@ def main(mode, out):
 
     def step(name, fn):
         stage = result[name]
+        stage.pop("state", None)
+        stage.pop("reason", None)
         stage.update(status="ERROR", stage="setup")
         try:
             fn(stage)
@@ -342,6 +392,10 @@ def main(mode, out):
 
     step("checkout", provenance)
     if result["checkout"]["status"] != "PASS":
+        for stage in MODE_STAGES[mode]:
+            result[stage].update(state="BLOCKED", reason="checkout_verification_failed")
+        save()
+        write_summary(result)
         return 1
     step("synthetic_canary", smoke)
     if mode != "smoke":
@@ -351,6 +405,7 @@ def main(mode, out):
             step("rustsec", lambda status: rustsec(repo, work, status))
             if mode == "full":
                 step("benchmarks", lambda status: benchmarks(repo, work, out, status))
+    write_summary(result)
     # Known findings are advisory; infrastructure errors fail only this separate workflow.
     return int(any(isinstance(v, dict) and v.get("status") == "ERROR" for v in result.values()))
 
