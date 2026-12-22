@@ -3,6 +3,8 @@ use serde_json::{json, Value};
 use std::{collections::HashMap, io};
 use velox_egress_guard::evaluate_remote_egress;
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
+pub mod local_access;
+pub mod local_transport;
 pub mod zstd_batch;
 pub use zstd_batch::{CompressedBatch, CompressionError, ZstdDictBatchCompressor};
 
