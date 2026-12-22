@@ -61,7 +61,8 @@ fn positive_count(v: &str) -> io::Result<usize> {
     Ok(n)
 }
 fn report_service_state(role: &str, state: ServiceState) {
-    eprintln!(
+    let _ = writeln!(
+        io::stderr().lock(),
         "{}",
         json!({"kind":"service_lifecycle","role":role,"state":state.label()})
     );
