@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      no_cache:
+        description: Run workspace verification without the compiler cache
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -13,8 +18,13 @@ env:
   RUSTUP_TOOLCHAIN: '1.100.1'
 jobs:
   workspace:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
     steps:
       - name: Check out the event commit
         uses: actions/checkout@v4
@@ -28,6 +38,40 @@ jobs:
         run: rustup component add --toolchain 1.100.1 rustfmt clippy
       - name: Fetch locked Rust dependencies
         run: cargo fetch --locked
+      - name: Prepare clean workspace build
+        id: compiler-cache
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          NO_CACHE: ${{ inputs.no_cache }}
+          CACHE_METADATA_TOKEN: ${{ github.token }}
+          CONFIG_HASH: ${{ hashFiles('.github/workflows/pr-ci.yml', '.github/scripts/setup_compiler_cache.sh', '.github/scripts/select_main_compiler_cache.py', 'rust-toolchain.toml', 'Cargo.lock') }}
+        run: bash .github/scripts/setup_compiler_cache.sh prepare
+      - name: Restore main compiler cache
+        id: restore-compiler-cache
+        if: steps.compiler-cache.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.compiler-cache.outputs.key }}
+          restore-keys: ${{ steps.compiler-cache.outputs.prefix }}
+      - name: Start compiler cache
+        id: start-compiler-cache
+        if: steps.restore-compiler-cache.outcome == 'success' && (steps.compiler-cache.outputs.mode == 'seed' || steps.restore-compiler-cache.outputs.cache-hit == 'true' || (github.event_name == 'workflow_dispatch' && steps.restore-compiler-cache.outputs.cache-matched-key != ''))
+        continue-on-error: true
+        timeout-minutes: 3
+        run: bash .github/scripts/setup_compiler_cache.sh start
+      - name: Record compiler cache policy
+        env:
+          CACHE_MODE: ${{ steps.compiler-cache.outputs.mode }}
+          RESTORE_OUTCOME: ${{ steps.restore-compiler-cache.outcome }}
+          MATCHED_KEY: ${{ steps.restore-compiler-cache.outputs.cache-matched-key }}
+          WRAPPER_READY: ${{ steps.start-compiler-cache.outcome }}
+        run: bash .github/scripts/setup_compiler_cache.sh summary
       - name: Check Rust formatting
         run: cargo fmt --all --check
       - name: Run Clippy
@@ -48,6 +92,20 @@ jobs:
           VELOX_RUNTIME_AOT_FIXTURE="$RUNNER_TEMP/velox-aot" cargo test --locked --offline -p velox-runtime --no-default-features --features aot --test aot_runtime -- --ignored
           cargo tree --locked --offline -p velox-runtime --no-default-features --features aot -e normal > "$RUNNER_TEMP/aot-deps.txt"
           ! grep -E 'cranelift-codegen|wasmtime-internal-cranelift' "$RUNNER_TEMP/aot-deps.txt"
+      - name: Record compiler cache statistics
+        id: compiler-stats
+        if: steps.start-compiler-cache.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: bash .github/scripts/setup_compiler_cache.sh finish
+      - name: Save main compiler cache after successful verification
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.compiler-cache.outputs.mode == 'seed' && steps.compiler-stats.outputs.save == 'true' && steps.restore-compiler-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.compiler-cache.outputs.key }}
   native-zenoh:
     runs-on: ubuntu-latest
     timeout-minutes: 15

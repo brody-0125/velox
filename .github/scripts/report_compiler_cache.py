@@ -1,6 +1,7 @@
-"""Read bounded metrics from the pinned sccache JSON stats format."""
+"""Report bounded sccache 0.12.0 metrics and mark healthy archives for saving."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,13 +12,12 @@ def count(value):
     return value
 
 
-def report(arm, snapshot):
+def report(snapshot):
     stats = snapshot["stats"]
     hits = count(stats["cache_hits"]["counts"].get("Rust", 0))
     misses = count(stats["cache_misses"]["counts"].get("Rust", 0))
     requests = count(stats["compile_requests"])
     writes = count(stats["cache_writes"])
-    not_cacheable = count(stats["requests_not_cacheable"])
     errors = sum(count(stats[key]) for key in (
         "cache_timeouts", "cache_read_errors", "cache_write_errors",
     )) + sum(count(value) for value in stats["cache_errors"]["counts"].values())
@@ -26,23 +26,17 @@ def report(arm, snapshot):
     for label, value in (
         ("Rust cache hits", hits), ("Rust cache misses", misses),
         ("Compiler wrapper requests", requests), ("Successful cache writes", writes),
-        ("Requests not cacheable", not_cacheable), ("Cache errors and timeouts", errors),
+        ("Cache errors and timeouts", errors),
     ):
         print(f"- {label}: {value}")
-    if errors:
-        raise ValueError("compiler cache errors make this trial incomparable")
-    if arm == "cold-compiler-cache" and misses > 0 and writes > 0:
-        return
-    if arm == "warm-compiler-cache" and hits > 0:
-        return
-    raise ValueError("expected Rust compile misses and writes when cold or Rust hits when warm")
+    return writes > 0 and errors == 0
 
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 3:
-            raise ValueError("expected arm and local sccache statistics path")
-        report(sys.argv[1], json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")))
-    except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
-        print(f"Compiler cache metrics failed validation: {error}", file=sys.stderr)
+        if report(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))):
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                output.write("save=true\n")
+    except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError):
+        print("Could not validate sccache statistics; skipping cache save.", file=sys.stderr)
         sys.exit(1)

@@ -33,11 +33,19 @@ fn name_c(name: &str) -> Result<CString, RingError> {
     }
     CString::new(name).map_err(|_| RingError::InvalidLayout)
 }
-fn size(cap: usize) -> Result<usize, RingError> {
-    if !valid_capacity(cap) || !size_of::<Header>().is_multiple_of(align_of::<AtomicFrame>()) {
+fn control_len() -> Result<usize, RingError> {
+    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+        .map_err(|_| RingError::InvalidLayout)?;
+    if !page.is_power_of_two() || page < size_of::<Header>() || page < align_of::<AtomicFrame>() {
+        return Err(RingError::InvalidLayout);
+    }
+    Ok(page)
+}
+fn size(cap: usize, control_len: usize) -> Result<usize, RingError> {
+    if !valid_capacity(cap) {
         return Err(RingError::Capacity);
     }
-    size_of::<Header>()
+    control_len
         .checked_add(
             cap.checked_mul(size_of::<AtomicFrame>())
                 .ok_or(RingError::Capacity)?,
@@ -65,8 +73,12 @@ fn lock(fd: &OwnedFd, offset: i64, kind: libc::c_short) -> Result<(), RingError>
         Err(e.into())
     }
 }
-fn open(name: &CString, create: bool) -> Result<OwnedFd, RingError> {
-    let mut flags = libc::O_RDWR | libc::O_CLOEXEC;
+fn open(name: &CString, create: bool, writable: bool) -> Result<OwnedFd, RingError> {
+    let mut flags = if writable {
+        libc::O_RDWR
+    } else {
+        libc::O_RDONLY
+    } | libc::O_CLOEXEC;
     if create {
         flags |= libc::O_CREAT | libc::O_EXCL
     }
@@ -77,7 +89,7 @@ fn open(name: &CString, create: bool) -> Result<OwnedFd, RingError> {
     // The successful call owns a fresh descriptor.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
-fn checked_len(fd: &OwnedFd) -> Result<usize, RingError> {
+fn checked_stat(fd: &OwnedFd) -> Result<libc::stat, RingError> {
     let mut status = std::mem::MaybeUninit::<libc::stat>::uninit();
     if unsafe { libc::fstat(fd.as_raw_fd(), status.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error().into());
@@ -89,32 +101,33 @@ fn checked_len(fd: &OwnedFd) -> Result<usize, RingError> {
     {
         return Err(RingError::InvalidLayout);
     }
-    let n = usize::try_from(s.st_size).map_err(|_| RingError::InvalidLayout)?;
-    if n < size_of::<Header>() || n > size(crate::spmr_ring::MAX_CAPACITY)? {
-        return Err(RingError::InvalidLayout);
-    }
-    Ok(n)
+    Ok(s)
 }
 struct Mapping {
     ptr: NonNull<u8>,
     len: usize,
 }
 impl Mapping {
-    fn map(fd: &OwnedFd, len: usize) -> Result<Self, RingError> {
+    fn map(fd: &OwnedFd, len: usize, offset: usize, writable: bool) -> Result<Self, RingError> {
+        let protection = libc::PROT_READ | if writable { libc::PROT_WRITE } else { 0 };
+        let offset = libc::off_t::try_from(offset).map_err(|_| RingError::InvalidLayout)?;
         let ptr = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
                 len,
-                libc::PROT_READ | libc::PROT_WRITE,
+                protection,
                 libc::MAP_SHARED,
                 fd.as_raw_fd(),
-                0,
+                offset,
             )
         };
         if ptr == libc::MAP_FAILED {
             return Err(io::Error::last_os_error().into());
         }
-        let ptr = NonNull::new(ptr.cast::<u8>()).ok_or(RingError::InvalidLayout)?;
+        let Some(ptr) = NonNull::new(ptr.cast::<u8>()) else {
+            unsafe { libc::munmap(ptr, len) };
+            return Err(RingError::InvalidLayout);
+        };
         if !(ptr.as_ptr() as usize).is_multiple_of(align_of::<Header>()) {
             unsafe { libc::munmap(ptr.as_ptr().cast(), len) };
             return Err(RingError::InvalidLayout);
@@ -125,29 +138,21 @@ impl Mapping {
         unsafe { &*self.ptr.as_ptr().cast::<Header>() }
     }
     fn slots(&self, cap: usize) -> &[AtomicFrame] {
-        // Callers validate the exact mapping size and capacity under initialization lock.
-        unsafe {
-            std::slice::from_raw_parts(
-                self.ptr
-                    .as_ptr()
-                    .add(size_of::<Header>())
-                    .cast::<AtomicFrame>(),
-                cap,
-            )
-        }
+        // The payload mapping has exactly cap initialized AtomicFrame slots.
+        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr().cast::<AtomicFrame>(), cap) }
     }
-    fn initialize(&mut self, cap: usize, overwrite: bool) {
-        // Only exclusive creator under initialization lock calls this, before exposure to attachers.
+    fn initialize_header(&mut self, cap: usize, len: usize, overwrite: bool) {
+        // Only the exclusive creator initializes mappings, under the init lock.
         unsafe {
             self.ptr
                 .as_ptr()
                 .cast::<Header>()
-                .write(Header::new(cap, self.len, overwrite));
-            let slots = self
-                .ptr
-                .as_ptr()
-                .add(size_of::<Header>())
-                .cast::<AtomicFrame>();
+                .write(Header::new(cap, len, overwrite))
+        };
+    }
+    fn initialize_slots(&mut self, cap: usize) {
+        unsafe {
+            let slots = self.ptr.as_ptr().cast::<AtomicFrame>();
             for i in 0..cap {
                 slots.add(i).write(AtomicFrame::new());
             }
@@ -160,7 +165,8 @@ impl Drop for Mapping {
     }
 }
 pub struct PosixSpmrMapping {
-    mapping: Mapping,
+    control: Mapping,
+    payload: Mapping,
     _fd: OwnedFd,
     cap: usize,
     role: Role,
@@ -175,20 +181,24 @@ impl PosixSpmrMapping {
         Self::create_mode(name, capacity, false)
     }
     fn create_mode(name: &str, capacity: usize, overwrite: bool) -> Result<Self, RingError> {
-        let len = size(capacity)?;
+        let control_len = control_len()?;
+        let len = size(capacity, control_len)?;
         let name = name_c(name)?;
-        let fd = open(&name, true)?;
+        let fd = open(&name, true, true)?;
         let result = (|| {
             lock(&fd, INIT_LOCK, libc::F_WRLCK as _)?;
             if unsafe { libc::ftruncate(fd.as_raw_fd(), len as libc::off_t) } != 0 {
                 return Err(io::Error::last_os_error().into());
             }
-            let mut mapping = Mapping::map(&fd, len)?;
-            mapping.initialize(capacity, overwrite);
+            let mut control = Mapping::map(&fd, control_len, 0, true)?;
+            let mut payload = Mapping::map(&fd, len - control_len, control_len, true)?;
+            payload.initialize_slots(capacity);
+            control.initialize_header(capacity, len, overwrite);
             lock(&fd, PRODUCER_LOCK, libc::F_WRLCK as _)?;
             lock(&fd, INIT_LOCK, libc::F_UNLCK as _)?;
             Ok(Self {
-                mapping,
+                control,
+                payload,
                 _fd: fd,
                 cap: capacity,
                 role: Role::Producer,
@@ -209,15 +219,20 @@ impl PosixSpmrMapping {
     }
     fn attach(name: &str, role: Role) -> Result<Self, RingError> {
         let name = name_c(name)?;
-        let fd = open(&name, false)?;
+        let fd = open(&name, false, true)?;
         lock(&fd, INIT_LOCK, libc::F_RDLCK as _)?;
-        let len = checked_len(&fd)?;
-        let mapping = Mapping::map(&fd, len)?;
-        let h = mapping.header();
+        let control_len = control_len()?;
+        let stat = checked_stat(&fd)?;
+        let len = usize::try_from(stat.st_size).map_err(|_| RingError::InvalidLayout)?;
+        if len <= control_len || len > size(crate::spmr_ring::MAX_CAPACITY, control_len)? {
+            return Err(RingError::InvalidLayout);
+        }
+        let control = Mapping::map(&fd, control_len, 0, true)?;
+        let h = control.header();
         let cap = usize::try_from(h.capacity).map_err(|_| RingError::InvalidLayout)?;
         if h.magic != SHM_MAGIC_SPMR
             || h.layout_bytes != len as u64
-            || size(cap)? != len
+            || size(cap, control_len)? != len
             || h.mode > 1
             || h.head.0.load(Ordering::SeqCst) > u64::MAX / 2
         {
@@ -233,13 +248,28 @@ impl PosixSpmrMapping {
             }
         };
         lock(&fd, offset, libc::F_WRLCK as _)?;
+        let payload = if role == Role::Producer {
+            Mapping::map(&fd, len - control_len, control_len, true)?
+        } else {
+            // An O_RDONLY descriptor also keeps this shared VMA from acquiring write
+            // permission. Confirm it names the same object as the leased control fd.
+            let read_fd = open(&name, false, false)?;
+            let read_stat = checked_stat(&read_fd)?;
+            if (stat.st_dev, stat.st_ino, stat.st_size)
+                != (read_stat.st_dev, read_stat.st_ino, read_stat.st_size)
+            {
+                return Err(RingError::InvalidLayout);
+            }
+            Mapping::map(&read_fd, len - control_len, control_len, false)?
+        };
         lock(&fd, INIT_LOCK, libc::F_UNLCK as _)?;
         let reported_drops = match role {
             Role::Producer => 0,
             Role::Consumer(id) => h.drops[id].0.load(Ordering::Relaxed),
         };
         Ok(Self {
-            mapping,
+            control,
+            payload,
             _fd: fd,
             cap,
             role,
@@ -250,7 +280,7 @@ impl PosixSpmrMapping {
         if self.role != Role::Producer {
             return Err(RingError::WrongRole);
         }
-        publish(self.mapping.header(), self.mapping.slots(self.cap), frame)
+        publish(self.control.header(), self.payload.slots(self.cap), frame)
     }
     pub fn pop_frame_for(
         &mut self,
@@ -260,13 +290,13 @@ impl PosixSpmrMapping {
             return Err(RingError::WrongRole);
         }
         let next = consume(
-            self.mapping.header(),
-            self.mapping.slots(self.cap),
+            self.control.header(),
+            self.payload.slots(self.cap),
             slot.index(),
         )?;
         Ok(next.map(|(frame, _)| {
             let total = self.overrun_count(slot);
-            let skipped = if self.mapping.header().mode == 1 {
+            let skipped = if self.control.header().mode == 1 {
                 total.saturating_sub(self.reported_drops)
             } else {
                 0
@@ -276,7 +306,7 @@ impl PosixSpmrMapping {
         }))
     }
     pub fn overrun_count(&self, slot: ConsumerSlot) -> u64 {
-        self.mapping.header().drops[slot.index()]
+        self.control.header().drops[slot.index()]
             .0
             .load(Ordering::Relaxed)
     }
@@ -284,7 +314,7 @@ impl PosixSpmrMapping {
     /// could otherwise create split-brain mappings under the same name.
     pub fn unlink_after_shutdown(name: &str) -> Result<(), RingError> {
         let n = name_c(name)?;
-        let fd = open(&n, false)?;
+        let fd = open(&n, false, true)?;
         lock(&fd, INIT_LOCK, libc::F_WRLCK as _)?;
         lock(&fd, PRODUCER_LOCK, libc::F_WRLCK as _)?;
         for i in 0..crate::MAX_CONSUMERS {
@@ -294,5 +324,59 @@ impl PosixSpmrMapping {
             return Err(io::Error::last_os_error().into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revision_three_fixture_is_rejected_by_both_roles() {
+        struct Fixture(CString);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                unsafe { libc::shm_unlink(self.0.as_ptr()) };
+            }
+        }
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = format!("/velox-rev3-{}-{nonce}", std::process::id());
+        let cname = name_c(&name).unwrap();
+        let fd = open(&cname, true, true).unwrap();
+        let _fixture = Fixture(cname);
+        let cap = (control_len().unwrap() / size_of::<AtomicFrame>()).next_power_of_two();
+        let old_len = size_of::<Header>() + cap * size_of::<AtomicFrame>();
+        assert_eq!(
+            unsafe { libc::ftruncate(fd.as_raw_fd(), old_len as libc::off_t) },
+            0
+        );
+        let mapping = Mapping::map(&fd, old_len, 0, true).unwrap();
+        let mut header = Header::new(cap, old_len, true);
+        header.magic = 0x564c_5853_504d_5233;
+        // The test owns this new object exclusively. Revision 3 stored slots
+        // immediately after the header, without page-width padding.
+        unsafe {
+            let header_ptr = mapping.ptr.as_ptr().cast::<Header>();
+            header_ptr.write(header);
+            let slots = header_ptr.add(1).cast::<AtomicFrame>();
+            for i in 0..cap {
+                slots.add(i).write(AtomicFrame::new());
+            }
+        }
+        drop(mapping);
+        drop(fd);
+
+        assert!(matches!(
+            PosixSpmrMapping::open_producer(&name),
+            Err(RingError::InvalidLayout)
+        ));
+        assert!(matches!(
+            PosixSpmrMapping::open_consumer(&name, ConsumerSlot::SignalSentinel),
+            Err(RingError::InvalidLayout)
+        ));
     }
 }
