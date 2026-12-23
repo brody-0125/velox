@@ -1,0 +1,262 @@
+{
+  "relays": {
+    "java": {
+      "java": {
+        "java": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "python": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "rust": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        }
+      },
+      "python": {
+        "java": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "python": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "rust": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        }
+      },
+      "rust": {
+        "java": {
+          "new_field_survives_binary_relay": false,
+          "new_variant_survives_binary_relay": false,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "python": {
+          "new_field_survives_binary_relay": false,
+          "new_variant_survives_binary_relay": false,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "rust": {
+          "new_field_survives_binary_relay": false,
+          "new_variant_survives_binary_relay": false,
+          "unknown_enum_survives_binary_relay": true
+        }
+      }
+    },
+    "python": {
+      "java": {
+        "java": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "python": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "rust": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        }
+      },
+      "python": {
+        "java": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "python": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "rust": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        }
+      },
+      "rust": {
+        "java": {
+          "new_field_survives_binary_relay": false,
+          "new_variant_survives_binary_relay": false,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "python": {
+          "new_field_survives_binary_relay": false,
+          "new_variant_survives_binary_relay": false,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "rust": {
+          "new_field_survives_binary_relay": false,
+          "new_variant_survives_binary_relay": false,
+          "unknown_enum_survives_binary_relay": true
+        }
+      }
+    },
+    "rust": {
+      "java": {
+        "java": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "python": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "rust": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        }
+      },
+      "python": {
+        "java": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "python": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "rust": {
+          "new_field_survives_binary_relay": true,
+          "new_variant_survives_binary_relay": true,
+          "unknown_enum_survives_binary_relay": true
+        }
+      },
+      "rust": {
+        "java": {
+          "new_field_survives_binary_relay": false,
+          "new_variant_survives_binary_relay": false,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "python": {
+          "new_field_survives_binary_relay": false,
+          "new_variant_survives_binary_relay": false,
+          "unknown_enum_survives_binary_relay": true
+        },
+        "rust": {
+          "new_field_survives_binary_relay": false,
+          "new_variant_survives_binary_relay": false,
+          "unknown_enum_survives_binary_relay": true
+        }
+      }
+    }
+  },
+  "schemas": {
+    "new/observation.proto": "955c95661825baaf1e6db81252f82c04136d141e39ea4a5ed0c4b27c48d38aca",
+    "old/observation.proto": "367b2c49c0ee9f2d40e1f49348adc11f7c5308ffb7abdf59c9bc8ca58864508e"
+  },
+  "terminal": {
+    "java": {
+      "java": {
+        "missing_vs_false": true,
+        "new_variant_old_no_known_alternative": true,
+        "old_terminal_known_fields": true,
+        "old_to_new": true,
+        "uint64_roundtrip": true,
+        "unknown_enum_old_numeric": 77
+      },
+      "python": {
+        "missing_vs_false": true,
+        "new_variant_old_no_known_alternative": true,
+        "old_terminal_known_fields": true,
+        "old_to_new": true,
+        "uint64_roundtrip": true,
+        "unknown_enum_old_numeric": 77
+      },
+      "rust": {
+        "missing_vs_false": true,
+        "new_variant_old_no_known_alternative": true,
+        "old_terminal_known_fields": true,
+        "old_to_new": true,
+        "uint64_roundtrip": true,
+        "unknown_enum_old_numeric": 77
+      }
+    },
+    "python": {
+      "java": {
+        "missing_vs_false": true,
+        "new_variant_old_no_known_alternative": true,
+        "old_terminal_known_fields": true,
+        "old_to_new": true,
+        "uint64_roundtrip": true,
+        "unknown_enum_old_numeric": 77
+      },
+      "python": {
+        "missing_vs_false": true,
+        "new_variant_old_no_known_alternative": true,
+        "old_terminal_known_fields": true,
+        "old_to_new": true,
+        "uint64_roundtrip": true,
+        "unknown_enum_old_numeric": 77
+      },
+      "rust": {
+        "missing_vs_false": true,
+        "new_variant_old_no_known_alternative": true,
+        "old_terminal_known_fields": true,
+        "old_to_new": true,
+        "uint64_roundtrip": true,
+        "unknown_enum_old_numeric": 77
+      }
+    },
+    "rust": {
+      "java": {
+        "missing_vs_false": true,
+        "new_variant_old_no_known_alternative": true,
+        "old_terminal_known_fields": true,
+        "old_to_new": true,
+        "uint64_roundtrip": true,
+        "unknown_enum_old_numeric": 77
+      },
+      "python": {
+        "missing_vs_false": true,
+        "new_variant_old_no_known_alternative": true,
+        "old_terminal_known_fields": true,
+        "old_to_new": true,
+        "uint64_roundtrip": true,
+        "unknown_enum_old_numeric": 77
+      },
+      "rust": {
+        "missing_vs_false": true,
+        "new_variant_old_no_known_alternative": true,
+        "old_terminal_known_fields": true,
+        "old_to_new": true,
+        "uint64_roundtrip": true,
+        "unknown_enum_old_numeric": 77
+      }
+    }
+  },
+  "versions": {
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "ecj": "3.39.0",
+    "ecj_sha256": "01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948",
+    "grpcio-tools": "1.73.1",
+    "java": "openjdk version \"21.0.13.1\" 2026-11-17",
+    "prost": "0.14.4",
+    "protobuf-java": "4.31.1",
+    "protobuf_java_sha256": "d60dfe7c68a0d38a248cca96924f289dc7e1966a887ee7cae397701af08575ae",
+    "protoc": "libprotoc 31.1",
+    "protoc_sha256": "caaf8517e57c57d34a7d6f0544172d9051abf58556aa35c70d3fb0d824b8cfbb",
+    "python": "3.12.16",
+    "python_protobuf": "6.31.1",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+  }
+}
