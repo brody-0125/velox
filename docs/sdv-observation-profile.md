@@ -89,8 +89,27 @@ definitions, supply equivalent JSON documents using
 validator's normalized JSON artifact can be used as the registry input.
 The optional checks compare version, names, types, units and projection
 count. They do not validate live collection or communication behavior.
-The local cross-check for this profile used JSON conversions of the
-exact pinned YAML files; it did not execute the Rust canonical validator.
+Ordinary workspace CI performs the cross-check on both committed YAML
+inputs, independent of the profile. The canonical validator produces
+normalized registry JSON; the fixture normalization example parses the
+read-only projection YAML into JSON. To reproduce the same check locally,
+use a fresh output directory:
+
+```sh
+work=$(mktemp -d)
+cargo run --locked --offline -p velox-canonical-validate --bin canonical_validate -- \
+  canonical_model/signals.yaml "$work/registry"
+cargo run --locked --offline -p velox-canonical-validate --example normalize_fixture_yaml -- \
+  adapters/vss/canonical_to_vss.yaml > "$work/projection.json"
+python3 scripts/check_observation_profile_artifacts.py \
+  --registry-json "$work/registry/canonical-model.json" \
+  --projection-json "$work/projection.json"
+```
+
+The checker requires the committed inventory to pass. It also checks
+that temporary synthetic changes to the declared registry version, unit,
+or projection count are rejected. Those controls do not alter the committed
+fixtures or establish any runtime or vehicle capability.
 
 ## Extend the profile
 
