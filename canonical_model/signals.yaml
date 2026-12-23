@@ -1,5 +1,5 @@
 canonical_model_version: "1.0"
-signal_registry_version: "1.0"
+signal_registry_version: "1.1"
 transport_mode: listen_only
 signals:
   - canon_signal: vehicle_speed_mps
@@ -49,3 +49,30 @@ signals:
     sentinel_policy: reject_to_invalid
     obs_tier_floor: DECLARED_ONLY
     certification_basis: Synthetic schema example; no wheel sensor specification.
+  - canon_signal: wheel_speed_fr_mps
+    signal_id: 106
+    unit: m/s
+    value_type: float64
+    valid_range: [0.0, 100.0]
+    default_ttl_ms: 100
+    sentinel_policy: reject_to_invalid
+    obs_tier_floor: DECLARED_ONLY
+    certification_basis: Synthetic local observation; no vehicle qualification.
+  - canon_signal: wheel_speed_rl_mps
+    signal_id: 107
+    unit: m/s
+    value_type: float64
+    valid_range: [0.0, 100.0]
+    default_ttl_ms: 100
+    sentinel_policy: reject_to_invalid
+    obs_tier_floor: DECLARED_ONLY
+    certification_basis: Synthetic local observation; no vehicle qualification.
+  - canon_signal: wheel_speed_rr_mps
+    signal_id: 108
+    unit: m/s
+    value_type: float64
+    valid_range: [0.0, 100.0]
+    default_ttl_ms: 100
+    sentinel_policy: reject_to_invalid
+    obs_tier_floor: DECLARED_ONLY
+    certification_basis: Synthetic local observation; no vehicle qualification.

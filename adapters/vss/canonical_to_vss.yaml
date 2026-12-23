@@ -1,6 +1,6 @@
 overlay_version: "1.0"
 vss_release: "4.2"
-signal_registry_version: "1.0"
+signal_registry_version: "1.1"
 direction: canonical_to_vss_read_only
 mappings:
   - canon_signal: vehicle_speed_mps
