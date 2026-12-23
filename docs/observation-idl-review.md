@@ -80,12 +80,55 @@ A terminal reader must treat an unfamiliar enum or union alternative as
 unsupported, not as a valid false or zero. Relay preservation is stronger
 than terminal compatibility. Python Protobuf binary preservation does not
 prove all generated runtimes behave that way. Source inspection of
-[prost 0.14.4 derive][prost-derive] and [field skipping][prost-skip] identifies
+[prost 0.14.4 derive][prost-derive] and [field skipping][prost-skip] identified
 a potential loss of unknown fields in ordinary typed decode/re-encode.
-That Rust runtime was not compiled or tested in this experiment. Its enum
-getter behavior is likewise separate from preserving the raw numeric
-value. Do not infer lossless forwarding from a successful parse or from
-a schema compatibility tool.
+The independent follow-up below measures that behavior. Do not infer
+lossless forwarding from a successful parse or from a schema compatibility
+tool.
+
+## Generated readers across languages
+
+The follow-up [cross-language experiment](../experiments/idl-compatibility/cross_language.py)
+uses the same two neutral Protobuf schemas. Rust 1.100.1 with prost/prost-build
+0.14.4 and Java 21 with protobuf-java 4.31.1 use independent generated old
+and new message classes. The Protobuf compiler is 31.1; ECJ 3.39.0 compiles
+the Java classes. The original Python test keeps its own pinned dependencies
+and receipt.
+
+Each language writes fixtures. Each reader opens every writer's fixtures
+and decodes the newer observation and variant with its old schema. This
+produces nine writer/reader combinations. Each old reader also serializes
+its typed message again. Every new reader inspects the serialized output,
+giving 27 writer/relay/final-reader combinations.
+
+| Observed check | Python 6.31.1 | Rust prost 0.14.4 | Java 4.31.1 |
+| --- | --- | --- | --- |
+| Absent versus explicit false | Distinct | Distinct | Distinct |
+| Exact unsigned values 0, 2^53+1 and 2^64−1 | Retained | Retained | Retained as unsigned 64-bit patterns in Java long |
+| Old writer, new reader | New field absent | New field absent | New field absent |
+| New writer, old terminal reader | Familiar fields retained | Familiar fields retained | Familiar fields retained |
+| Unknown enum at old terminal reader | Raw numeric 77 | Raw numeric 77 | Raw numeric 77 |
+| New variant at old terminal reader | No known alternative | No known alternative | No known alternative |
+| New optional field through old typed binary relay | Retained | Lost | Retained |
+| Unknown enum through old typed binary relay | Retained | Retained | Retained |
+| New variant through old typed binary relay | Retained | Lost | Retained |
+
+The [separate receipt](../experiments/idl-compatibility/cross-language-result.json)
+records each combination, schema digests, compiler and runtime versions,
+and tool digests. All nine terminal combinations agreed; all nine Rust-relay
+combinations lost the new field and variant, while the 18 Python and Java
+relay combinations preserved them. The tests compare the raw enum value,
+not a language-specific fallback getter. Java uses the signed `long` bit
+pattern for Protobuf `uint64`; Java arithmetic or JSON conversion is not
+tested here. This comparison is local to synthetic messages and does not
+establish runtime or physical-interface compatibility.
+
+The result supports retaining Protobuf as the preferred candidate for an
+offline typed interface. It does not support assuming that a prost typed
+relay is lossless. At an archival data boundary, preserve original opaque
+bytes if forwarding unknown content is mandatory, or separately qualify
+a different reader. The Avro and catalog experiments remain independent;
+they have not been rerun using Rust or Java.
 
 ## Recommendation and management gates
 
@@ -105,9 +148,9 @@ Before choosing a deployed representation:
    compatibility. Reserve removed Protobuf field numbers and names.
 3. Enforce reviewed semantic identity/alias/unit changes in the catalog.
    Diff schemas separately from provider capability revisions.
-4. Reproduce the common fixtures in the actual Rust reader, an independent
-   JVM or C++ reader and any required relay. Include new union alternatives,
-   unfamiliar enum values and exact counter boundaries.
+4. Repeat the common synthetic fixtures on the actual intended reader
+   and any relay. Do not substitute the standalone compatibility experiment
+   for verification of a later runtime integration.
 5. If lossless relay is required, preserve the original opaque record
    independently of the typed terminal view or verify a lossless runtime.
    Do not add a second serialization stack before measuring the need.
@@ -136,6 +179,38 @@ without requiring the same Python patch version. The optional experiment
 dependencies are excluded from the default workspace build and tests.
 There is no runtime networking and no executable vehicle mapping.
 
+### Repeat the generated-reader experiment
+
+The cross-language experiment runs separately on Linux x86_64 with
+Rust/Cargo 1.100.1, OpenJDK 21 and the Python environment above. Download
+these pinned artifacts from Maven Central into a fresh directory:
+
+| Artifact | Version | SHA-256 |
+| --- | --- | --- |
+| [protoc Linux x86_64][protoc-jar] | 4.31.1 | `caaf8517e57c57d34a7d6f0544172d9051abf58556aa35c70d3fb0d824b8cfbb` |
+| [protobuf-java][protobuf-java] | 4.31.1 | `d60dfe7c68a0d38a248cca96924f289dc7e1966a887ee7cae397701af08575ae` |
+| [ECJ][ecj] | 3.39.0 | `01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948` |
+
+Make the downloaded compiler executable. Set `TOOLS` to the directory
+containing the three files (use the file names below). Download the locked
+Rust experiment dependencies before running:
+
+```sh
+cargo fetch --locked --manifest-path experiments/idl-compatibility/rust-reader/Cargo.toml
+chmod +x "$TOOLS/protoc-4.31.1-linux-x86_64.exe"
+/tmp/velox-idl-review/bin/python experiments/idl-compatibility/cross_language.py \
+  --protoc "$TOOLS/protoc-4.31.1-linux-x86_64.exe" \
+  --protobuf-java "$TOOLS/protobuf-java-4.31.1.jar" \
+  --ecj "$TOOLS/ecj-3.39.0.jar" --verify
+```
+
+The script checks the compiler and artifact digests, generates each schema
+in an isolated temporary directory and builds Rust with locked dependencies
+in offline mode. It emits a new receipt, and `--verify` checks schema digests
+and semantic outcomes against the checked-in receipt. Version and digest
+provenance are recorded separately. Nothing changes the original Python
+receipt or the root workspace dependency graph.
+
 ## References
 
 - [Protobuf language guide][protobuf], [field presence][presence], [enum behavior][enums] and [ProtoJSON][protojson].
@@ -162,3 +237,7 @@ There is no runtime networking and no executable vehicle mapping.
 [vss-governance]: https://covesa.github.io/vehicle_signal_specification/governance/
 [prost-derive]: https://github.com/tokio-rs/prost/blob/v0.14.4/prost-derive/src/lib.rs#L158-L182
 [prost-skip]: https://github.com/tokio-rs/prost/blob/v0.14.4/prost/src/encoding.rs#L152-L183
+
+[protoc-jar]: https://repo.maven.apache.org/maven2/com/google/protobuf/protoc/4.31.1/protoc-4.31.1-linux-x86_64.exe
+[protobuf-java]: https://repo.maven.apache.org/maven2/com/google/protobuf/protobuf-java/4.31.1/protobuf-java-4.31.1.jar
+[ecj]: https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar
