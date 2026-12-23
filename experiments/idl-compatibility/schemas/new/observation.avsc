@@ -1,0 +1,44 @@
+{
+  "type": "record",
+  "name": "Observation",
+  "fields": [
+    {
+      "name": "available",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
+      "name": "count",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "quality",
+      "type": {
+        "type": "enum",
+        "name": "Quality",
+        "symbols": [
+          "UNKNOWN",
+          "NOMINAL",
+          "FUTURE"
+        ],
+        "default": "UNKNOWN"
+      },
+      "default": "UNKNOWN"
+    },
+    {
+      "name": "note",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    }
+  ]
+}
