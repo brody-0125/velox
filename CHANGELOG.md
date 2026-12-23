@@ -11,6 +11,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Guarded telemetry transport, Zstd dictionary training, local spool and OpenTelemetry support.
 - Native Zenoh-pico loopback FFI, VSS read-only projection and offline release-evidence verification.
 - Reproducible local tests, benchmarks, deployment examples and offline evidence packaging.
+- Local observation clock metadata, freshness and lifecycle evidence, with explicit local-only scope.
+- Versioned evidence bundles, synthetic review-gate records, and a scoped diagnostic JSONL compatibility manifest.
+- Versioned SDV observation capability profile, independent offline typed fixtures, and a Python-based IDL compatibility comparison. These additions do not implement a new runtime data format.
+- Scoped laboratory requirements-to-evidence traceability, with distinct evidence statuses and explicit unverified external criteria.
+- Independent generated Rust and Java reader compatibility experiment, including measured typed relay behavior alongside the existing Python results.
+- CI comparison of the committed observation profile with independently normalized catalog artifacts and negative drift controls.
+- Advisory Evidence CI with machine-readable state, standalone HTML and Markdown reports, and conditional historical performance comparisons.
+
+### Changed
+
+- Expanded the synthetic local numeric catalog while keeping VSS projection coverage separate from the catalog inventory.
+- Clarified local shared-memory generation and loss-accounting behavior, transport and persistence limits, and scope-specific verification evidence.
+- Separated ordinary CI verification from advisory evidence collection; added revision provenance and optional compiler-artifact caching without replacing correctness checks.
+- Distinguished local evidence, example criteria and independent acceptance review.
+- Updated documentation navigation and labeled historical verification totals separately from the verified main and follow-up candidate CI snapshots.
 
 ### Security
 
