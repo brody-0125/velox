@@ -1,0 +1,280 @@
+{
+  "profile_version": "1.0",
+  "vss_release": "4.2",
+  "source_mode": "offline_observation_only",
+  "runtime_registry_version": "1.1",
+  "runtime_projection_count": 2,
+  "domains": [
+    "trip_motion",
+    "energy",
+    "maintenance",
+    "environment",
+    "platform",
+    "quality"
+  ],
+  "policy_review_domains": [
+    "cabin_occupant_details",
+    "precise_location_and_identity",
+    "safety_function_and_control_data"
+  ],
+  "observations": [
+    {
+      "key": "ambient_air_temperature",
+      "domain": "environment",
+      "applicability": "common",
+      "value_type": "float32",
+      "unit": "celsius",
+      "source": {
+        "kind": "vss_4_2",
+        "reference": "spec/Vehicle/Exterior.vspec",
+        "term": "AirTemperature"
+      },
+      "implementation": "not_implemented",
+      "verification": "not_run",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "battery_cell_temp_max_c",
+      "domain": "energy",
+      "applicability": "conditional",
+      "value_type": "float64",
+      "unit": "degC",
+      "source": {
+        "kind": "local_registry",
+        "reference": "canonical_model/signals.yaml"
+      },
+      "implementation": "numeric_v1",
+      "verification": "offline_lab",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "battery_pack_voltage_v",
+      "domain": "energy",
+      "applicability": "conditional",
+      "value_type": "float64",
+      "unit": "V",
+      "source": {
+        "kind": "local_registry",
+        "reference": "canonical_model/signals.yaml"
+      },
+      "implementation": "numeric_v1",
+      "verification": "offline_lab",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "collector_uptime",
+      "domain": "platform",
+      "applicability": "platform",
+      "value_type": "uint64",
+      "unit": "s",
+      "source": {
+        "kind": "velox_profile",
+        "reference": "docs/sdv-observation-profile.md"
+      },
+      "implementation": "not_implemented",
+      "verification": "not_run",
+      "vehicle_availability": "not_applicable"
+    },
+    {
+      "key": "distance_to_service",
+      "domain": "maintenance",
+      "applicability": "conditional",
+      "value_type": "float32",
+      "unit": "km",
+      "source": {
+        "kind": "vss_4_2",
+        "reference": "spec/Vehicle/Service.vspec",
+        "term": "DistanceToService"
+      },
+      "implementation": "not_implemented",
+      "verification": "not_run",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "lifetime_distance",
+      "domain": "trip_motion",
+      "applicability": "common",
+      "value_type": "float32",
+      "unit": "km",
+      "source": {
+        "kind": "vss_4_2",
+        "reference": "spec/Vehicle/Vehicle.vspec",
+        "term": "TraveledDistance"
+      },
+      "implementation": "not_implemented",
+      "verification": "not_run",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "liquid_fuel_relative_level",
+      "domain": "energy",
+      "applicability": "conditional",
+      "value_type": "uint8",
+      "unit": "percent",
+      "source": {
+        "kind": "vss_4_2",
+        "reference": "spec/Powertrain/FuelSystem.vspec",
+        "term": "RelativeLevel"
+      },
+      "implementation": "not_implemented",
+      "verification": "not_run",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "observation_quality",
+      "domain": "quality",
+      "applicability": "platform",
+      "value_type": "enum",
+      "unit": "1",
+      "source": {
+        "kind": "velox_profile",
+        "reference": "docs/sdv-observation-profile.md"
+      },
+      "implementation": "not_implemented",
+      "verification": "not_run",
+      "vehicle_availability": "not_applicable"
+    },
+    {
+      "key": "pending_observation_count",
+      "domain": "platform",
+      "applicability": "platform",
+      "value_type": "uint64",
+      "unit": "count",
+      "source": {
+        "kind": "velox_profile",
+        "reference": "docs/sdv-observation-profile.md"
+      },
+      "implementation": "not_implemented",
+      "verification": "not_run",
+      "vehicle_availability": "not_applicable"
+    },
+    {
+      "key": "source_available",
+      "domain": "quality",
+      "applicability": "platform",
+      "value_type": "bool",
+      "unit": "1",
+      "source": {
+        "kind": "velox_profile",
+        "reference": "docs/sdv-observation-profile.md"
+      },
+      "implementation": "not_implemented",
+      "verification": "not_run",
+      "vehicle_availability": "not_applicable"
+    },
+    {
+      "key": "steering_angle_rad",
+      "domain": "trip_motion",
+      "applicability": "conditional",
+      "value_type": "float64",
+      "unit": "rad",
+      "source": {
+        "kind": "local_registry",
+        "reference": "canonical_model/signals.yaml"
+      },
+      "implementation": "numeric_v1",
+      "verification": "offline_lab",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "time_to_service",
+      "domain": "maintenance",
+      "applicability": "conditional",
+      "value_type": "int32",
+      "unit": "s",
+      "source": {
+        "kind": "vss_4_2",
+        "reference": "spec/Vehicle/Service.vspec",
+        "term": "TimeToService"
+      },
+      "implementation": "not_implemented",
+      "verification": "not_run",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "traction_battery_state_of_charge",
+      "domain": "energy",
+      "applicability": "conditional",
+      "value_type": "float32",
+      "unit": "percent",
+      "source": {
+        "kind": "vss_4_2",
+        "reference": "spec/Powertrain/TractionBattery.vspec",
+        "term": "StateOfCharge.Current"
+      },
+      "implementation": "not_implemented",
+      "verification": "not_run",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "vehicle_speed_mps",
+      "domain": "trip_motion",
+      "applicability": "conditional",
+      "value_type": "float64",
+      "unit": "m/s",
+      "source": {
+        "kind": "local_registry",
+        "reference": "canonical_model/signals.yaml"
+      },
+      "implementation": "numeric_v1",
+      "verification": "offline_lab",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "wheel_speed_fl_mps",
+      "domain": "trip_motion",
+      "applicability": "conditional",
+      "value_type": "float64",
+      "unit": "m/s",
+      "source": {
+        "kind": "local_registry",
+        "reference": "canonical_model/signals.yaml"
+      },
+      "implementation": "numeric_v1",
+      "verification": "offline_lab",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "wheel_speed_fr_mps",
+      "domain": "trip_motion",
+      "applicability": "conditional",
+      "value_type": "float64",
+      "unit": "m/s",
+      "source": {
+        "kind": "local_registry",
+        "reference": "canonical_model/signals.yaml"
+      },
+      "implementation": "numeric_v1",
+      "verification": "offline_lab",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "wheel_speed_rl_mps",
+      "domain": "trip_motion",
+      "applicability": "conditional",
+      "value_type": "float64",
+      "unit": "m/s",
+      "source": {
+        "kind": "local_registry",
+        "reference": "canonical_model/signals.yaml"
+      },
+      "implementation": "numeric_v1",
+      "verification": "offline_lab",
+      "vehicle_availability": "unknown"
+    },
+    {
+      "key": "wheel_speed_rr_mps",
+      "domain": "trip_motion",
+      "applicability": "conditional",
+      "value_type": "float64",
+      "unit": "m/s",
+      "source": {
+        "kind": "local_registry",
+        "reference": "canonical_model/signals.yaml"
+      },
+      "implementation": "numeric_v1",
+      "verification": "offline_lab",
+      "vehicle_availability": "unknown"
+    }
+  ]
+}
