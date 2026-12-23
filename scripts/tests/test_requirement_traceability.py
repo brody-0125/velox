@@ -42,7 +42,7 @@ class TraceTests(unittest.TestCase):
                                   {"status": "NOT_RUN", "state": state})
             self.report["lab_contract_coverage"]["rows"].append({
                 "id": key, "evidence": stage, "status": state, "reason": "fixture only",
-                "committed_refs": self.inventory["rows"][i]["implementation_refs"],
+                "committed_refs": list(self.inventory["rows"][i]["implementation_refs"]),
             })
 
     def git(self, *args):
@@ -140,6 +140,22 @@ class TraceTests(unittest.TestCase):
     def test_invalid_event_mode(self):
         self.report["checkout"]["event"] = "push"
         with self.assertRaisesRegex(ValueError, "stage selection"):
+            self.build()
+
+    def test_repeated_committed_evidence_reference(self):
+        row = self.report["lab_contract_coverage"]["rows"][3]
+        row["committed_refs"].append(row["committed_refs"][0])
+        self.assertEqual(self.build()["rows"][3]["status"], "unverified")
+
+    def test_duplicate_inventory_refs_still_rejected(self):
+        refs = self.inventory["rows"][0]["implementation_refs"]
+        refs.append(refs[0])
+        with self.assertRaisesRegex(ValueError, "Invalid implementation references"):
+            self.build()
+
+    def test_coverage_schema_must_be_v2(self):
+        self.report["lab_contract_coverage"]["schema_version"] = 1
+        with self.assertRaisesRegex(ValueError, "Unsupported coverage format"):
             self.build()
 
     def test_missing_evidence_row(self):

@@ -38,11 +38,11 @@ python3 scripts/render_requirement_trace.py \
 
 Select `--format json` for machine-readable rows. The script compares the
 expected SHA with the actual checkout and the artifact's recorded checkout.
-It checks that the event, evidence mode, selected stages, check identifiers,
-and outcomes agree. It also checks that referenced files are present at that
-revision. The resulting matrix records the revision and reviewer-supplied
-run/archive reference alongside each linked evidence result. The reference is required with coverage and omitted when
-coverage is absent. A schema mismatch, missing reference, duplicate identifier,
+The renderer accepts coverage schema v2 only. Use the renderer from a\nseparate tool checkout when reviewing an older run revision: pass\n`--repo /path/to/run-checkout` and point `--inventory` to the intended\nlocal inventory. The renderer checks that the event, evidence mode, selected
+stages, check identifiers, and outcomes agree. It also checks that referenced files are present at that
+revision. Multiple evidence sources can refer to the same committed file;\nthe renderer checks that file once. Inventory references and row identifiers\nmust still be unique. The resulting matrix records the revision and
+reviewer-supplied run/archive reference alongside each linked evidence result.
+The reference is required with coverage and omitted when coverage is absent. A schema mismatch, missing reference, duplicate identifier,
 or inconsistent stage outcome causes exit status 2.
 
 The script records the reference as an assertion. It does not retrieve the

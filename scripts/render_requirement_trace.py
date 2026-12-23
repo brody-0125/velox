@@ -136,9 +136,9 @@ def index_evidence(report, sha, root):
         require(key in CHECKS and key not in indexed, "Unknown or duplicate evidence identifier")
         stage, completed = CHECKS[key]
         refs = row.get("committed_refs")
-        require(isinstance(refs, list) and refs and all(nonempty(ref) for ref in refs)
-                and len(set(refs)) == len(refs), f"Missing or duplicate evidence references: {key}")
-        for ref in refs:
+        require(isinstance(refs, list) and refs and all(nonempty(ref) for ref in refs),
+                f"Missing or invalid evidence references: {key}")
+        for ref in dict.fromkeys(refs):
             committed_reference(root, sha, ref)
         require(row.get("evidence") == stage, f"Mismatched evidence stage: {key}")
         data = report.get(stage, {})
