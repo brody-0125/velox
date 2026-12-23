@@ -82,6 +82,14 @@ jobs:
         run: python3 tests/diff/run_phase3_diff.py
       - name: Run Python tests
         run: python3 -m unittest discover -s scripts/tests -v
+      - name: Check committed observation profile inventory
+        run: |
+          cargo run --locked --offline -p velox-canonical-validate --bin canonical_validate -- canonical_model/signals.yaml "$RUNNER_TEMP/velox-profile-registry"
+          cargo run --locked --offline -p velox-canonical-validate --example normalize_fixture_yaml -- adapters/vss/canonical_to_vss.yaml > "$RUNNER_TEMP/velox-profile-projection.json"
+          printf 'Observation inventory checkout: '
+          git rev-parse HEAD
+          sha256sum canonical_model/observation-profile.v1.json canonical_model/signals.yaml adapters/vss/canonical_to_vss.yaml "$RUNNER_TEMP/velox-profile-registry/canonical-model.json" "$RUNNER_TEMP/velox-profile-projection.json"
+          python3 scripts/check_observation_profile_artifacts.py --registry-json "$RUNNER_TEMP/velox-profile-registry/canonical-model.json" --projection-json "$RUNNER_TEMP/velox-profile-projection.json"
       - name: Run local lab replay
         run: scripts/run-local-lab.sh "$RUNNER_TEMP/velox-lab"
       - name: Verify local lab outputs
