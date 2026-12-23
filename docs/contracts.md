@@ -22,6 +22,9 @@ cargo run --locked --offline -p velox-canonical-validate --bin canonical_validat
 The [SDV observation capability profile](sdv-observation-profile.md) tracks
 standard-derived candidates and existing lab coverage separately from runtime IDs.
 
+See the [typed observation contract](typed-observation-contract.md) for
+separately versioned offline fixtures. The v1 collector does not consume them.
+
 ## VSS projection
 
 The separate [overlay](../adapters/vss/canonical_to_vss.yaml) binds to the canonical signal registry and COVESA Vehicle Signal Specification (VSS) 4.2. Only the two declared read-only sensor mappings are available. `Vehicle.Speed` converts m/s to km/h. Steering wheel angle converts radians to rounded degrees within the VSS int16 range when its positive-left convention is explicit.
