@@ -1,0 +1,28 @@
+{
+  "schema_version": "2.0",
+  "mode": "offline_synthetic_only",
+  "observations": {
+    "fixture_source_available": {
+      "value_type": "bool",
+      "unit": "1"
+    },
+    "fixture_quality": {
+      "value_type": "enum",
+      "unit": "1",
+      "allowed_values": ["nominal", "degraded"]
+    },
+    "fixture_pending_count": {
+      "value_type": "uint64",
+      "unit": "count"
+    },
+    "fixture_balance": {
+      "value_type": "int64",
+      "unit": "count"
+    },
+    "fixture_temperature": {
+      "value_type": "float64",
+      "unit": "degC",
+      "valid_range": [-50.0, 100.0]
+    }
+  }
+}

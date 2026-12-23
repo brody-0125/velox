@@ -1,0 +1,11 @@
+{"schema_version":"2.0","key":"fixture_source_available","state":"present","value":false}
+{"schema_version":"2.0","key":"fixture_source_available","state":"missing","value":null}
+{"schema_version":"2.0","key":"fixture_quality","state":"present","value":"nominal"}
+{"schema_version":"2.0","key":"fixture_quality","state":"unsupported","value":null}
+{"schema_version":"2.0","key":"fixture_pending_count","state":"present","value":"0"}
+{"schema_version":"2.0","key":"fixture_pending_count","state":"present","value":"9007199254740993"}
+{"schema_version":"2.0","key":"fixture_pending_count","state":"present","value":"18446744073709551615"}
+{"schema_version":"2.0","key":"fixture_balance","state":"present","value":"-9223372036854775808"}
+{"schema_version":"2.0","key":"fixture_temperature","state":"present","value":21.5}
+{"schema_version":"2.0","key":"fixture_temperature","state":"stale","value":null}
+{"schema_version":"2.0","key":"fixture_temperature","state":"invalid","value":null}
