@@ -2,7 +2,43 @@
 
 ## Test scope
 
-The implementation was built with Rust 1.100.1 on x86-64 Linux (Debian 13, kernel 6.18.64). The local environment did not expose a reliable CPU model or target resource allocation. All measurements are local laboratory observations, not ARM64, hardware-in-the-loop (HIL) or vehicle results.
+All results in this guide concern the local synthetic laboratory. They do not establish ARM64, hardware-in-the-loop (HIL), or vehicle results. The tables identify the tested revision and verification scope; consult the [local lab CI guide](ci-verification.md) for the workflow configuration.
+
+### Verified CI snapshot
+
+The [23 December 2026 main-branch CI run](https://github.com/brody-0125/velox/actions/runs/51213998719) completed both the workspace and native jobs successfully on revision `85616e7272b3d27eb214079e21d34134fa396ebf`. The checkout-provenance checks passed. The counts below describe that run, not an automatically updated total for later revisions.
+
+| Verification | Observed outcome |
+|---|---|
+| Default locked Rust workspace | 137 passed, 0 failed, 6 ignored |
+| Python offline test suite | 65 passed |
+| Native Zenoh-pico loopback tests | 5 passed, 0 failed |
+| AOT-only runtime process | 1 explicitly selected test passed |
+| Synthetic golden vectors | 20 matched |
+| Offline replay verification | Passed |
+| Rust formatting and workspace Clippy | Passed |
+
+Count native and AOT-only results separately from the default workspace, because they use different build features. Ignored tests do not count as default passes. This ordinary CI run is not a Full Evidence benchmark run; see the [Evidence CI guide](evidence-ci.md) for report scope and historical comparison rules.
+
+### Follow-up verification snapshot
+
+The [PR #56 verification run](https://github.com/brody-0125/velox/actions/runs/51338685428) tested merge candidate `f9683966f39f7b850eace61a8f60c13be1543d21`. The subsequently merged main revision `ab0e3da64a4dbfb7a632b6e3404e03a7bb29ddfe` has the same Git tree. The checkout was verified in both hosted jobs. These are candidate test results, not a separate measurement of the later main commit.
+
+| Verification | Observed outcome |
+|---|---|
+| Default locked Rust workspace | 137 passed, 0 failed, 6 ignored |
+| Python offline test suite | 84 passed |
+| Native Zenoh-pico loopback tests | 5 passed, 0 failed |
+| AOT-only runtime process | 1 explicitly selected test passed |
+| Committed observation profile inventory | Passed; version, inventory/type/unit and projection count drift controls rejected |
+| Synthetic golden comparison and offline replay | Passed |
+| Rust formatting and workspace Clippy | Passed |
+
+The separately executed [generated-reader experiment](observation-idl-review.md#generated-readers-across-languages) compares nine terminal reader combinations and 27 typed relay combinations; it is not part of this ordinary CI run. The [requirements trace](requirement-traceability.md) and [acceptance review](lab-acceptance-review.md) distinguish local implementation evidence from external evidence and unverified criteria. No Full Evidence performance comparison or target qualification is established by this snapshot.
+
+### Initial local verification baseline
+
+The following results were recorded during the initial integration, represented by main revision [`68d116c4`](https://github.com/brody-0125/velox/tree/68d116c4b6871748232eb0dc562b68c3844c4f86). The local environment used Rust 1.100.1 on x86-64 Linux (Debian 13, kernel 6.18.64) but did not expose a reliable CPU model or target resource allocation. The initial [main-branch CI run](https://github.com/brody-0125/velox/actions/runs/51018916997) also passed for that revision. The initial local measurements below are historical observations, not measurements from the newer CI snapshot.
 
 | Verification | Observed outcome |
 |---|---|
@@ -56,6 +92,8 @@ The normal AOT dependency graph excludes `cranelift-codegen` and `wasmtime-inter
 
 ## Microbenchmark
 
+These measurements belong to the initial local verification baseline above. They are not a matched comparison against the newer CI revision.
+
 The single-thread in-process benchmark measures frame construction, one push and each configured reader's pop cycle. All conditions ran 100,000 iterations in the optimized benchmark profile. Timing includes per-cycle instrumentation. No CPU pinning or hardware real-time scheduling was established.
 
 | Condition | Cycles/s | p50 ns | p95 ns | p99 ns | Max ns |
@@ -74,6 +112,8 @@ cargo bench --locked --offline -p velox-shm-ipc --bench ring_hot_path
 ```
 
 ## Zstd dictionary experiment
+
+The following results also belong to the initial local verification baseline.
 
 A 32,768-byte dictionary was trained on 1,024 deterministic synthetic batches and checked against 64 disjoint-seed batches. The holdout contained 539,863 uncompressed bytes. All 64 round trips at each compression level matched exactly.
 
@@ -112,6 +152,6 @@ The vendor script copies the locked dependency sources into a new directory, swi
 scripts/verify-offline-vendor.sh ./offline-vendor
 ```
 
-The clean offline restoration passed 78 workspace tests. The script records a source-file checksum inventory and checks that Cargo.lock remains unchanged. To create an optional local source archive, pass `--archive` after the new output directory. The generated Cargo source-replacement configuration refers to its build location; if the directory moves, adjust that path and verify again.
+The initial local verification baseline recorded above includes a clean offline restoration with 78 passing workspace tests. The script records a source-file checksum inventory and checks that Cargo.lock remains unchanged. To create an optional local source archive, pass `--archive` after the new output directory. The generated Cargo source-replacement configuration refers to its build location; if the directory moves, adjust that path and verify again.
 
 The [golden-vector test](../tests/diff/run_phase3_diff.py) compares actual Rust outputs against 20 independently declared synthetic expectations. It does not claim equivalence to an unavailable historical Python implementation.
