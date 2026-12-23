@@ -1,0 +1,45 @@
+{
+  "avro_results": {
+    "missing_vs_false": true,
+    "native_long_uint64_max_rejected": true,
+    "new_field_survives_binary_relay": false,
+    "new_union_branch_old_rejected": true,
+    "old_terminal_known_fields": true,
+    "old_to_new": true,
+    "uint64_decimal_string_roundtrip": [
+      true,
+      true,
+      true
+    ],
+    "unknown_enum_old_default": "UNKNOWN",
+    "unknown_enum_survives_binary_relay": false,
+    "unknown_enum_without_default_rejected": true
+  },
+  "catalog_results": {
+    "reviewed_rename": "compatible",
+    "same_path_quantity_change": "review",
+    "same_path_unit_change": "review",
+    "unreviewed_rename": "review"
+  },
+  "fastavro": "1.11.1",
+  "grpcio-tools": "1.73.1",
+  "protobuf": "6.31.1",
+  "protobuf_results": {
+    "json_count_is_decimal_string": true,
+    "missing_vs_false": true,
+    "new_field_survives_binary_relay": true,
+    "new_field_survives_json_relay": false,
+    "new_variant_old_no_known_alternative": true,
+    "new_variant_survives_binary_relay": true,
+    "old_terminal_known_fields": true,
+    "old_to_new": true,
+    "uint64_roundtrip": [
+      true,
+      true,
+      true
+    ],
+    "unknown_enum_old_numeric": 77,
+    "unknown_enum_survives_binary_relay": true
+  },
+  "python": "3.12.16"
+}

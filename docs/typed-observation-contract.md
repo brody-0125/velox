@@ -86,6 +86,8 @@ format for production communication. Before implementing a new transport,
 choose and test an IDL with independent schema versions and stable keys,
 presence, unknown fields and lossless integer handling. Compare terminal
 decode against forwarding through an older decoder separately.
+See the [IDL selection review](observation-idl-review.md) for the comparative
+experiment and selection gates.
 Any runtime implementation must independently demonstrate old and new
 reader compatibility across the actual consumer paths.
 

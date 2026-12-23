@@ -1,0 +1,19 @@
+syntax = "proto3";
+package fixture;
+
+enum Quality {
+  UNKNOWN = 0;
+  NOMINAL = 1;
+}
+
+message Observation {
+  optional bool available = 1;
+  optional uint64 count = 2;
+  optional Quality quality = 3;
+}
+
+message Variant {
+  oneof observed {
+    bool available = 1;
+  }
+}
