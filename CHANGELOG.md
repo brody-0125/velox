@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Deterministic blueprint revision comparisons with independent coverage, semantic and evidence changes.
+
 - Deterministic offline blueprint SVG and accessible HTML views with separate optional layout hints.
 
 - Independently versioned offline vehicle blueprint catalog, synthetic profiles and deterministic reference validation.
