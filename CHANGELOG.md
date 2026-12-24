@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Scoped offline blueprint evidence receipts, explicit baseline comparison and independent CI artifacts.
+
 - Deterministic blueprint revision comparisons with independent coverage, semantic and evidence changes.
 
 - Deterministic offline blueprint SVG and accessible HTML views with separate optional layout hints.
