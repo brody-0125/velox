@@ -38,7 +38,7 @@ The default workspace does not require an installed Zenoh-pico library. Use the 
 ## Documentation
 
 - [Architecture and data flow](docs/architecture.md)
-- [Offline vehicle blueprint catalog](docs/vehicle-blueprint.md)
+- [Offline vehicle blueprint catalog](docs/vehicle-blueprint.md) and [diagram renderer](docs/vehicle-blueprint-renderer.md)
 - [Observation and artifact contracts](docs/contracts.md)
 - [SDV observation capability profile](docs/sdv-observation-profile.md), [offline typed fixture contract](docs/typed-observation-contract.md), and [IDL selection review](docs/observation-idl-review.md)
 - [Verification and benchmark results](docs/validation.md), [local lab CI](docs/ci-verification.md), and [advisory Evidence CI and reports](docs/evidence-ci.md)
