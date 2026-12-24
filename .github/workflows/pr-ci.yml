@@ -82,6 +82,8 @@ jobs:
         run: python3 tests/diff/run_phase3_diff.py
       - name: Run Python tests
         run: python3 -m unittest discover -s scripts/tests -v
+      - name: Validate committed vehicle blueprints
+        run: python3 scripts/validate_blueprint.py blueprints/examples/reference-v1.json blueprints/examples/reference-v2.json
       - name: Check committed observation profile inventory
         run: |
           cargo run --locked --offline -p velox-canonical-validate --bin canonical_validate -- canonical_model/signals.yaml "$RUNNER_TEMP/velox-profile-registry"

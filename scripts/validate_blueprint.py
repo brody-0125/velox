@@ -89,8 +89,12 @@ def validate(blueprint, profile):
     if fields(catalog, {"profile_version", "registry_version", "vss_release"}, "catalog"):
         if not isinstance(profile, dict) or not isinstance(profile.get("observations"), list):
             return sorted(errors + ["catalog: invalid semantic profile"])
-        if (catalog["profile_version"], catalog["registry_version"], catalog["vss_release"]) != (
-                profile.get("profile_version"), profile.get("runtime_registry_version"), profile.get("vss_release")):
+        declared = (catalog["profile_version"], catalog["registry_version"], catalog["vss_release"])
+        referenced = (profile.get("profile_version"), profile.get("runtime_registry_version"),
+                      profile.get("vss_release"))
+        if not all(nonempty(value) for value in declared + referenced):
+            errors.append("catalog: revisions must be nonblank strings")
+        elif declared != referenced:
             errors.append("catalog: referenced revision mismatch")
     if not isinstance(profile, dict) or not isinstance(profile.get("observations"), list):
         return sorted(errors + ["catalog: invalid semantic profile"])

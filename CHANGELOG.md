@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Scoped offline blueprint evidence receipts, explicit baseline comparison and independent CI artifacts.
+
 - Deterministic blueprint revision comparisons with independent coverage, semantic and evidence changes.
 
 - Deterministic offline blueprint SVG and accessible HTML views with separate optional layout hints.
@@ -24,6 +26,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Independent generated Rust and Java reader compatibility experiment, including measured typed relay behavior alongside the existing Python results.
 - CI comparison of the committed observation profile with independently normalized catalog artifacts and negative drift controls.
 - Advisory Evidence CI with machine-readable state, standalone HTML and Markdown reports, and conditional historical performance comparisons.
+
+### Fixed
+
+- Reject missing or non-string blueprint catalog revision identifiers even when both inputs agree.
 
 ### Changed
 

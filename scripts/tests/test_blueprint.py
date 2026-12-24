@@ -36,6 +36,23 @@ class BlueprintTests(unittest.TestCase):
         self.assertTrue(any("unknown semantic" in e for e in self.errors()))
         self.assertTrue(any("revision mismatch" in e for e in self.errors()))
 
+    def test_catalog_revisions_require_nonblank_strings(self):
+        original_doc, original_profile = copy.deepcopy(self.doc), copy.deepcopy(self.profile)
+        for value in (None, "", "  ", 1, False, []):
+            with self.subTest(value=value):
+                self.doc, self.profile = copy.deepcopy(original_doc), copy.deepcopy(original_profile)
+                for field in ("profile_version", "registry_version", "vss_release"):
+                    self.doc["catalog"][field] = value
+                for field in ("profile_version", "runtime_registry_version", "vss_release"):
+                    self.profile[field] = value
+                self.assertTrue(any("nonblank strings" in e for e in self.errors()))
+        self.doc, self.profile = copy.deepcopy(original_doc), copy.deepcopy(original_profile)
+        for field in ("profile_version", "runtime_registry_version", "vss_release"):
+            del self.profile[field]
+        for field in self.doc["catalog"]:
+            self.doc["catalog"][field] = None
+        self.assertTrue(any("nonblank strings" in e for e in self.errors()))
+
     def test_evidence_promotion(self):
         self.doc["capabilities"][0]["status"] = "verified"
         self.assertTrue(any("promotion" in e for e in self.errors()))
