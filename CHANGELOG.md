@@ -27,6 +27,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - CI comparison of the committed observation profile with independently normalized catalog artifacts and negative drift controls.
 - Advisory Evidence CI with machine-readable state, standalone HTML and Markdown reports, and conditional historical performance comparisons.
 
+### Fixed
+
+- Reject missing or non-string blueprint catalog revision identifiers even when both inputs agree.
+
 ### Changed
 
 - Expanded the synthetic local numeric catalog while keeping VSS projection coverage separate from the catalog inventory.
