@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Independently versioned offline vehicle blueprint catalog, synthetic profiles and deterministic reference validation.
+
 - Canonical signal validation, deterministic artifact generation and finite offline replay.
 - Bounded SPSC/SPMR shared-memory transport, distinct local consumers and Wasm observation rules.
 - Guarded telemetry transport, Zstd dictionary training, local spool and OpenTelemetry support.

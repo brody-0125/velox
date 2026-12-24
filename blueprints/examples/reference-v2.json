@@ -1,0 +1,103 @@
+{
+  "schema_version": "1.0",
+  "profile_id": "synthetic_reference",
+  "revision": 2,
+  "scope": {
+    "classification": "synthetic",
+    "make": null,
+    "model": null,
+    "model_year_start": null,
+    "model_year_end": null,
+    "market": null,
+    "configuration": "lab_reference",
+    "coverage": "complete"
+  },
+  "catalog": {
+    "profile_version": "1.0",
+    "registry_version": "1.1",
+    "vss_release": "4.2"
+  },
+  "evidence": [
+    {
+      "id": "fixture",
+      "kind": "synthetic_fixture",
+      "reference": "blueprints/examples/reference-v2.json",
+      "version": "2",
+      "scope": "synthetic fixture only",
+      "status": "declared"
+    }
+  ],
+  "components": [
+    {
+      "id": "environment_source",
+      "label": "Environment observation source",
+      "role": "observation_source",
+      "status": "declared",
+      "evidence_id": "fixture"
+    },
+    {
+      "id": "collector",
+      "label": "Local collector",
+      "role": "collector",
+      "status": "declared",
+      "evidence_id": "fixture"
+    },
+    {
+      "id": "maintenance_source",
+      "label": "Maintenance observation source",
+      "role": "observation_source",
+      "status": "declared",
+      "evidence_id": "fixture"
+    }
+  ],
+  "networks": [
+    {
+      "id": "logical_network",
+      "label": "Abstract observation network",
+      "family": "unknown",
+      "status": "declared",
+      "evidence_id": "fixture"
+    }
+  ],
+  "relationships": [
+    {
+      "id": "source_link",
+      "component_id": "environment_source",
+      "network_id": "logical_network",
+      "status": "declared",
+      "evidence_id": "fixture"
+    },
+    {
+      "id": "collector_link",
+      "component_id": "collector",
+      "network_id": "logical_network",
+      "status": "declared",
+      "evidence_id": "fixture"
+    },
+    {
+      "id": "maintenance_link",
+      "component_id": "maintenance_source",
+      "network_id": "logical_network",
+      "status": "declared",
+      "evidence_id": "fixture"
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "ambient",
+      "component_id": "environment_source",
+      "semantic_key": "ambient_air_temperature",
+      "availability": "supported",
+      "status": "declared",
+      "evidence_id": "fixture"
+    },
+    {
+      "id": "service_distance",
+      "component_id": "maintenance_source",
+      "semantic_key": "distance_to_service",
+      "availability": "unknown",
+      "status": "unknown",
+      "evidence_id": null
+    }
+  ]
+}
