@@ -18,6 +18,7 @@ import lab_retention as store
 import otel_recovery_fixture as queue
 import retention_calendar as calendar
 import test_otel_recovery as docker_lab
+import time_retention_lab as lab
 
 
 def item(index, state="http-accepted"):
@@ -48,6 +49,16 @@ class RetentionTests(unittest.TestCase):
     def save(self, archive, i):
         raw = calendar.sample(i)
         return archive.retain(store.delivery_id(raw), raw, self.peer)
+
+    def test_soak_watchdog_preserves_uncertainty_without_retry(self):
+        stopped = subprocess.TimeoutExpired("retention_probe", lab.SOAK_WATCHDOG)
+        with patch.object(lab, "OUT", self.base, create=True), patch.object(lab, "send", side_effect=stopped) as send:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                lab.timed_probe(144, True)
+            send.assert_called_once_with(144, recheck=True, timeout=lab.SOAK_WATCHDOG)
+        self.assertEqual(json.loads((self.base / "interrupted.json").read_bytes()), {
+            "sequence": 144, "error": "TimeoutExpired", "automatic_replay": False,
+            "requires_reconciliation": True, "release": "HOLD"})
 
     def test_restore_queue_requires_saved_pin_and_unused_destination(self):
         self.root.mkdir(mode=0o700)

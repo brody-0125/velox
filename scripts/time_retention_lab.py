@@ -23,10 +23,11 @@ import lab_retention as store
 RUN = Path("/run")
 TLS = RUN / "velox-lab"
 NTS = RUN / "velox-time"
+SOAK_WATCHDOG = 120  # Supervises the process, never the time or HTTP grant.
 
 
-def run(*cmd, cwd=None):
-    return subprocess.run(cmd, check=True, stdout=subprocess.PIPE, cwd=cwd, timeout=12).stdout
+def run(*cmd, cwd=None, timeout=12):
+    return subprocess.run(cmd, check=True, stdout=subprocess.PIPE, cwd=cwd, timeout=timeout).stdout
 
 
 def issue(root, names):
@@ -206,13 +207,13 @@ def serve(root, checkpoint, fault, ready):
 
 
 @contextmanager
-def receiver(root, checkpoint=None, fault=None):
+def receiver(root, checkpoint=None, fault=None, startup_timeout=10):
     ctx = multiprocessing.get_context("fork")
     ready = ctx.Event()
     child = ctx.Process(target=serve, args=(root, checkpoint, fault, ready))
     child.start()
     try:
-        store.require(ready.wait(10) and child.is_alive(), "receiver startup")
+        store.require(ready.wait(startup_timeout) and child.is_alive(), "receiver startup")
         yield
         if fault in {"before-commit", "after-commit"}:
             child.join(5)
@@ -246,8 +247,8 @@ def sender_command(seq, expire=False, slow_sync=False, recheck=False):
     return [*prefix, BIN / "retention_probe", str(seq), *args]
 
 
-def send(seq, **kwargs):
-    return json.loads(run(*sender_command(seq, **kwargs), cwd=OUT))
+def send(seq, timeout=12, **kwargs):
+    return json.loads(run(*sender_command(seq, **kwargs), cwd=OUT, timeout=timeout))
 
 
 def stop_during_staging(clock_client):
@@ -293,7 +294,7 @@ def checkpoint(root, label, prior):
     with store.open_archive(root, checkpoint=prior) as archive:
         pin = archive.snapshot(dest)
         head = archive.checkpoint
-    journal = run(BIN / "reconcile_http", OUT / "primary", OUT / "fallback")
+    journal = run(BIN / "reconcile_http", OUT / "primary", OUT / "fallback", timeout=SOAK_WATCHDOG)
     (OUT / (label + ".json")).write_bytes(journal)
     restored, size, records = store.verify_snapshot(dest, pin)
     store.require(restored == head, "restore state")
@@ -435,7 +436,21 @@ def disk_full():
     return {"sqlite_full": True, "committed_before": i, "reopened": i, "replacement": i + 1}
 
 
-def soak(seconds):
+def timed_probe(sequence, recheck):
+    start = time.monotonic_ns()
+    try:
+        result = send(sequence, recheck=recheck, timeout=SOAK_WATCHDOG)
+    except (subprocess.SubprocessError, OSError, ValueError) as error:
+        # A timed-out process can have reached any persistence stage. Never
+        # infer a disposition from the exit status or replay the attempt.
+        note = {"sequence": sequence, "error": type(error).__name__, "release": "HOLD",
+                "automatic_replay": False, "requires_reconciliation": True}
+        (OUT / "interrupted.json").write_bytes(store.canonical(note) + b"\n")
+        raise
+    return dict(result, process_ns=time.monotonic_ns() - start)
+
+
+def soak(seconds, recheck=True):
     """Real elapsed time, distinct samples and repeated cold opens. Never advance the host clock."""
     period = min(60, max(1, seconds // 10))
     block = min(3600, max(period, seconds // 3))
@@ -446,7 +461,7 @@ def soak(seconds):
     with upstream() as reference, client() as observer, (OUT / "samples.jsonl").open("xb") as log:
         wait_for(selected, "initial NTS")
         with receiver(ROOT):
-            first = attempt(0, "accepted", recheck=True)
+            first = attempt(0, "accepted", recheck=recheck)
             accepted += 1
         start = time.monotonic_ns()
         boot = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
@@ -456,14 +471,16 @@ def soak(seconds):
         due = period
         seq = 100
         end = 0
+        late = skipped = slowest = 0
         while end < seconds:
             end = min(seconds, end + block)
-            with receiver(current, anchor):
+            with receiver(current, anchor, startup_timeout=SOAK_WATCHDOG):
                 while True:
                     remaining = min(due, end) - (time.monotonic_ns() - start) / 1e9
                     if remaining > 0:
                         time.sleep(remaining)
-                    result = send(seq, recheck=True)
+                    scheduled = min(due, end)
+                    result = timed_probe(seq, recheck)
                     seq += 1
                     elapsed = (time.monotonic_ns() - start) / 1e9
                     state = result["result"]
@@ -474,9 +491,14 @@ def soak(seconds):
                     expired += state == "expired"
                     after_stage += state == "expired-after-stage"
                     lost_receipt += state == "no-receipt"
-                    log.write(store.canonical(dict(result, elapsed_seconds=round(elapsed, 3))) + b"\n")
+                    slowest = max(slowest, result["process_ns"])
+                    late += result["process_ns"] > 12 * 10**9
+                    log.write(store.canonical(dict(result, scheduled_seconds=scheduled,
+                                                   elapsed_seconds=round(elapsed, 3))) + b"\n")
                     log.flush()
-                    due = int(elapsed // period + 1) * period
+                    next_due = int(elapsed // period + 1) * period
+                    skipped += max(0, (min(next_due, seconds + period) - due) // period - 1)
+                    due = next_due
                     if elapsed >= end:
                         break
             label = f"checkpoint-{end}"
@@ -503,14 +525,15 @@ def soak(seconds):
         store.require(active >= seconds * 10**9 and accepted > 1, "incomplete observation")
     return {"first": first, "first_archive": first_copy, "checkpoints": checkpoints,
             "summary": {"active_ns": active, "boottime_ns": elapsed_boot, "period_seconds": period,
-                        "fresh_post_stage_measurement": True,
+                        "fresh_post_stage_measurement": recheck, "watchdog_seconds": SOAK_WATCHDOG,
+                        "slowest_process_ns": slowest, "over_12_seconds": late, "skipped_slots": skipped,
                         "requested_seconds": seconds, "accepted": accepted, "local_only": local,
                         "expired": expired, "expired_after_stage": after_stage,
                         "lost_receipts": lost_receipt, "restored_at_seconds": switched,
                         "original_backup_reverified": True}}
 
 
-def main(seconds):
+def main(seconds, recheck=True):
     setup()
     OUT.mkdir(mode=0o700)
     with store.open_archive(ROOT, create=True):
@@ -518,7 +541,7 @@ def main(seconds):
     result = {"scope": "isolated synthetic Linux", "release": "HOLD", "real_utc_accuracy": False,
               "disk": disk_full(), "operational_retention": False}
     if seconds:
-        result["soak"] = soak(seconds)
+        result["soak"] = soak(seconds, recheck)
     else:
         result["faults"] = faults()
     (OUT / "report.json").write_bytes(store.canonical(result) + b"\n")
@@ -529,10 +552,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bin", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--soak-seconds", type=int, default=0)
+    runs = parser.add_mutually_exclusive_group()
+    runs.add_argument("--soak-seconds", type=int, default=0)
+    runs.add_argument("--soak-single-seconds", type=int, default=0)
     args = parser.parse_args()
-    if not 0 <= args.soak_seconds <= 86400:
+    seconds = args.soak_seconds or args.soak_single_seconds
+    if not 0 <= seconds <= 86400:
         parser.error("soak must be in 0..86400 seconds")
     BIN, OUT = args.bin.absolute(), args.out.absolute()
     ROOT = OUT / "archive"
-    main(args.soak_seconds)
+    main(seconds, not args.soak_single_seconds)

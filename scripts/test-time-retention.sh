@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Linux synthetic lab. No host mounts, routes, clock settings or services are changed.
 set -euo pipefail
-if [[ $# != 1 && $# != 3 ]] || [[ $# == 3 && $2 != --soak-seconds && $2 != --delay-ms ]]; then
-    echo 'usage: scripts/test-time-retention.sh NEW_OUTPUT_DIR [--soak-seconds N | --delay-ms 5|75]' >&2
+if [[ $# != 1 && $# != 3 ]] || [[ $# == 3 && $2 != --soak-seconds && $2 != --soak-single-seconds && $2 != --delay-ms ]]; then
+    echo 'usage: scripts/test-time-retention.sh NEW_OUTPUT_DIR [--soak-seconds N | --soak-single-seconds N | --delay-ms 5|75]' >&2
     exit 2
 fi
 umask 077
