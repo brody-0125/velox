@@ -198,3 +198,106 @@ fn kernel_credentials_and_durable_audit() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+// All three processes inherit the *same* connected endpoint. The kernel must
+// supply credentials for the writer of each message, not the original opener.
+#[test]
+#[ignore = "isolated Linux lab with SETUID, SETGID, CHOWN and Python 3"]
+fn separated_users_share_only_the_request_channel() {
+    use std::os::{
+        fd::OwnedFd,
+        unix::{
+            fs::{chown, DirBuilderExt, PermissionsExt},
+            process::CommandExt,
+        },
+    };
+    let root = PathBuf::from(format!("/tmp/velox-peer-uids-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let primary = root.join("primary");
+    let mut audit = queue(&root);
+    audit
+        .append_persistent_audit(&json!({"kind":"test"}))
+        .unwrap();
+    // Even the privileged supervisor must reject an existing foreign store.
+    let owner = rustix::process::geteuid().as_raw();
+    chown(&primary, Some(65533), None).unwrap();
+    assert_eq!(
+        audit
+            .append_persistent_audit(&json!({}))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    chown(&primary, Some(owner), None).unwrap();
+    // Allow traversal of the test parent so only the spool itself protects data.
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o711)).unwrap();
+    let (server, client) = UnixDatagram::pair().unwrap();
+    let launch = |user: u32| {
+        let output = OwnedFd::from(client.try_clone().unwrap());
+        Peer(
+            Command::new("/usr/bin/python3")
+                .env_clear()
+                .current_dir("/")
+                .uid(user)
+                .gid(user)
+                .args([
+                    "-I",
+                    "-c",
+                    r#"
+import os, sys
+expected = int(sys.argv[1])
+assert os.getresuid() == os.getresgid() == (expected,)*3
+assert not os.getgroups()
+assert os.access(os.path.dirname(sys.argv[2]), os.X_OK)
+try:
+    os.listdir(sys.argv[2])
+except PermissionError:
+    pass
+else:
+    raise AssertionError('audit visible to child')
+assert not os.access(sys.argv[2], os.W_OK)
+op, seq = sys.stdin.buffer.read(2)
+assert os.write(1, seq.to_bytes(8, 'big') + bytes([op])) == 9
+assert not sys.stdin.buffer.read(1)
+"#,
+                ])
+                .arg(user.to_string())
+                .arg(&primary)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::from(output))
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let mut provider = launch(65533);
+    let mut producer = launch(65534);
+    let mut extra = launch(65534);
+    let grants = [
+        PeerGrant::child(
+            &mut provider.0,
+            65533,
+            65533,
+            Role::Provider(ProviderRole::TelemetrySink),
+        )
+        .unwrap(),
+        PeerGrant::child(
+            &mut producer.0,
+            65534,
+            65534,
+            Role::Caller(CallerRole::TelemetryProducer),
+        )
+        .unwrap(),
+    ];
+    let mut gate = PeerGate::open(server, config(), audit, grants).unwrap();
+    provider.send(0, 1);
+    receive(&mut gate).unwrap().unwrap();
+    producer.send(2, 1);
+    receive(&mut gate).unwrap().unwrap();
+    extra.send(2, 1);
+    assert_eq!(receive(&mut gate).unwrap(), Err(AccessError::Denied));
+    for peer in [&mut provider, &mut producer, &mut extra] {
+        peer.end();
+    }
+    eprintln!("separated users: roles=2 audit_denied=3 service_allowed=2 unprovisioned_denied=1 foreign_owner_denied=1");
+    fs::remove_dir_all(root).unwrap();
+}

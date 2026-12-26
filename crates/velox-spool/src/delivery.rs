@@ -150,13 +150,9 @@ impl PersistentTelemetryQueue {
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
             if entry.file_name().to_string_lossy().starts_with(&name) {
-                if !entry.file_type()?.is_file() {
-                    return Err(invalid());
-                }
+                let metadata = checked_file(&entry.path())?;
                 slots += 1;
-                total = total
-                    .checked_add(entry.metadata()?.len())
-                    .ok_or_else(no_space)?;
+                total = total.checked_add(metadata.len()).ok_or_else(no_space)?;
             }
         }
         let capacity = self
@@ -232,6 +228,7 @@ impl PersistentTelemetryQueue {
         if !self.primary_dir.try_exists()? {
             return Ok(records);
         }
+        check_directory(&self.primary_dir)?;
         let name = prefix(class);
         for entry in fs::read_dir(&self.primary_dir)? {
             let entry = entry?;
@@ -262,8 +259,8 @@ impl PersistentTelemetryQueue {
         class: SpoolClass,
         path: &Path,
     ) -> io::Result<(Binding, DeliveryState)> {
-        let metadata = path.symlink_metadata()?;
-        if !metadata.is_file() || metadata.len() > self.policy.max_file_bytes {
+        let metadata = checked_file(path)?;
+        if metadata.len() > self.policy.max_file_bytes {
             return Err(invalid());
         }
         let bytes = fs::read(path)?;

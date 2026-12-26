@@ -221,3 +221,36 @@ fn private_tmpfs_enospc() {
     assert_eq!(seqs, [0, 1, 2]);
     eprintln!("ENOSPC: original=1 pending=0 fallback=3 recovered=3 second_recovery=0");
 }
+
+#[cfg(unix)]
+#[test]
+fn reopening_shared_storage_never_grants_audit_or_delivery_authority() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new();
+    let dir = lab.0.join("store");
+    let mut q = lab.queue();
+    let pending = q
+        .stage_http(MediumWindow, &events(), b"url", b"wire")
+        .unwrap()
+        .unwrap();
+    let record = q.delivery_ledger(MediumWindow).unwrap().pop().unwrap();
+    let saved = fs::read(&record.path).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(lab.queue().append_persistent_audit(&events()[0]).is_err());
+    assert!(lab.queue().delivery_ledger(MediumWindow).is_err());
+    assert!(q.acknowledge_http(pending, "2".repeat(64)).is_err());
+    assert!(q
+        .stage_http(SecurityAudit, &events(), b"url", b"wire")
+        .is_err());
+    assert!(!lab.0.join("volatile").exists());
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&record.path, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(lab.queue().delivery_ledger(MediumWindow).is_err());
+    fs::set_permissions(&record.path, fs::Permissions::from_mode(0o600)).unwrap();
+    let alias = lab.0.join("alias");
+    fs::hard_link(&record.path, &alias).unwrap();
+    assert!(q.delivery_ledger(MediumWindow).is_err());
+    fs::remove_file(alias).unwrap();
+    assert_eq!(saved, fs::read(&record.path).unwrap());
+    assert_eq!(q.delivery_ledger(MediumWindow).unwrap(), [record]);
+}

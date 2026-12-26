@@ -84,7 +84,11 @@ The host must verify how a real server enforces client certificates.
 ## Reconcile delivery
 
 Use independent, private primary and fallback directories under protected
-parents. The primary must support atomic rename, directory locking and
+parents. On Unix, provision the leaf directories for the queue's effective
+UID with mode 0700 and keep records at 0600. The queue refuses group or
+other access, foreign owners, linked records and symlinked leaf directories.
+Review older stores with writers stopped before migration. The queue never
+repairs their permissions automatically. The primary must support atomic rename, directory locking and
 [durable file and directory synchronization](https://man7.org/linux/man-pages/man2/fsync.2.html).
 Only one supervisor should manage the queue and its budget. A temporary
 filesystem can lose all contents at reboot.
@@ -127,14 +131,22 @@ longer retention. The Linux peer gate records intent and completion without
 event contents. An unmatched intent is unresolved. If persistent audit fails
 before admission, the operation cannot start.
 
-## Interruption tests
+## Isolation and interruption tests
 
 ```sh
 cargo test --locked --offline -p velox-spool -p velox-metrics-exporter -p velox-bridge -- --nocapture
+cargo test --locked --offline -p velox-bridge --test peer_gate -- --ignored --exact separated_users_share_only_the_request_channel --nocapture
 bash scripts/test-spool-enospc.sh
 ```
 
-The second command needs Linux permission to create a private mount namespace.
+Run the last two checks only in an isolated Linux lab. The peer test needs
+Python 3 at `/usr/bin/python3`, permission to change file owners and the
+ability to drop child credentials to UIDs and GIDs 65533 and 65534. It
+creates no accounts. Three children share the same connected socket.
+Two can perform their assigned operation, the third has no grant and
+all three must be unable to read or modify the supervisor's audit directory.
+
+The last command needs permission to create a private mount namespace.
 It uses a 64 KiB tmpfs and a fixed transaction, never fills the host filesystem,
 and checks recovery onto a replacement store. Local process termination,
 disk errors and authenticated loopback receipts cannot prove power-loss

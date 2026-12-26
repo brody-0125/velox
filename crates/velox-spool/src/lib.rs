@@ -115,18 +115,39 @@ fn ensure_dir(dir: &Path) -> io::Result<()> {
         }
         sync_dir(parent)?;
     }
+    check_directory(dir)
+}
+// Existing stores must meet the same isolation policy as new ones. Never
+// take ownership of or silently change permissions on an operator's files.
+fn check_private(meta: &fs::Metadata) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.uid() != rustix::process::geteuid().as_raw()
+            || meta.mode() & 0o077 != 0
+            || (meta.is_file() && meta.nlink() != 1)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    Ok(())
+}
+fn check_directory(dir: &Path) -> io::Result<()> {
     let meta = dir.symlink_metadata()?;
     if !meta.is_dir() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o022 != 0 {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
+    check_private(&meta)
+}
+fn checked_file(path: &Path) -> io::Result<fs::Metadata> {
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(())
+    check_private(&meta)?;
+    Ok(meta)
 }
 fn private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
@@ -185,15 +206,14 @@ fn atomic_replace_with(
     Ok(())
 }
 fn segments(dir: &Path, class: SpoolClass) -> io::Result<Vec<PathBuf>> {
+    check_directory(dir)?;
     let prefix = format!("{}.", class.file_name());
     let mut out = Vec::new();
     for e in fs::read_dir(dir)? {
         let e = e?;
         let name = e.file_name();
         if name.to_string_lossy().starts_with(&prefix) {
-            if !e.file_type()?.is_file() {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
+            checked_file(&e.path())?;
             out.push(e.path());
         }
     }
@@ -228,17 +248,20 @@ impl PersistentTelemetryQueue {
     ) -> Self {
         let primary_dir = primary_dir.into();
         let fallback_dir = fallback_dir.into();
-        let fallback_active = fs::read_dir(&fallback_dir).ok().is_some_and(|mut t| {
-            t.any(|e| {
-                e.ok().is_some_and(|e| {
-                    SpoolClass::ALL.iter().any(|x| {
-                        e.file_name()
-                            .to_string_lossy()
-                            .starts_with(&format!("{}.", x.file_name()))
+        let fallback_active = check_directory(&fallback_dir)
+            .and_then(|_| fs::read_dir(&fallback_dir))
+            .ok()
+            .is_some_and(|mut t| {
+                t.any(|e| {
+                    e.ok().is_some_and(|e| {
+                        SpoolClass::ALL.iter().any(|x| {
+                            e.file_name()
+                                .to_string_lossy()
+                                .starts_with(&format!("{}.", x.file_name()))
+                        })
                     })
                 })
-            })
-        });
+            });
         Self {
             primary_dir,
             fallback_dir,
@@ -374,7 +397,7 @@ impl PersistentTelemetryQueue {
                 "primary and fallback must differ",
             ));
         }
-        if !self.fallback_dir.exists() {
+        if !self.fallback_dir.try_exists()? {
             self.fallback_active = false;
             return Ok(0);
         }
@@ -432,7 +455,8 @@ impl PersistentTelemetryQueue {
                     digest
                 ));
                 if dst.try_exists()? {
-                    if !dst.symlink_metadata()?.is_file() || fs::read(&dst)? != bytes {
+                    checked_file(&dst)?;
+                    if fs::read(&dst)? != bytes {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
                             "recovery identity conflict",
@@ -460,7 +484,7 @@ impl PersistentTelemetryQueue {
     pub fn segment_paths(&self, class: SpoolClass) -> io::Result<Vec<PathBuf>> {
         let mut out = Vec::new();
         for dir in [&self.primary_dir, &self.fallback_dir] {
-            if dir.exists() {
+            if dir.try_exists()? {
                 out.extend(segments(dir, class)?);
             }
         }
@@ -505,6 +529,7 @@ impl PersistentTelemetryQueue {
     }
 }
 fn lock_directory(dir: &Path) -> io::Result<File> {
+    check_directory(dir)?;
     let f = File::open(dir)?;
     // A fork can briefly retain the open description until exec closes it.
     // Bound contention. Never block a writer indefinitely or switch stores.
@@ -538,6 +563,11 @@ fn encode_lines(records: &[Value], limit: u64) -> io::Result<Vec<u8>> {
 }
 impl PersistentTelemetryQueue {
     fn check_distinct(&self) -> io::Result<()> {
+        for dir in [&self.primary_dir, &self.fallback_dir] {
+            if dir.is_dir() {
+                check_directory(dir)?;
+            }
+        }
         if self.primary_dir == self.fallback_dir
             || (self.primary_dir.is_dir()
                 && self.fallback_dir.is_dir()
@@ -607,7 +637,7 @@ mod tests {
         fs::remove_file(&p).unwrap();
         assert_eq!(q.try_recover_from_tmpfs().unwrap(), 1);
         // Simulate a crash after the destination is durable but before source deletion.
-        fs::write(&old, &bytes).unwrap();
+        private_file(&old).unwrap().write_all(&bytes).unwrap();
         let mut restarted = PersistentTelemetryQueue::new(&p, &f);
         assert_eq!(restarted.try_recover_from_tmpfs().unwrap(), 1);
         assert_eq!(
@@ -814,7 +844,7 @@ mod tests {
     #[test]
     fn pending_bytes_are_counted_without_becoming_visible_records() {
         let (root, p, f) = roots();
-        fs::create_dir(&p).unwrap();
+        ensure_dir(&p).unwrap();
         fs::write(
             p.join(format!(
                 "{}leftover",
