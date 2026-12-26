@@ -54,16 +54,24 @@ impl ClockEvidence {
     /// Require a recently completed span on this host. The end must agree
     /// with its boot-relative ingestion time to within the measured budget.
     pub fn covers_span(&self, start: u64, end: u64, ingest: u64) -> bool {
-        self.trusted_now() && self.covers_interval(start, end, ingest)
+        match (VehicleOsAdapter::read_boottime_ns(), utc_ns()) {
+            (Ok(boot), Some(utc)) => self.covers_at(start, end, ingest, boot, utc),
+            _ => false,
+        }
     }
-    fn covers_interval(&self, start: u64, end: u64, ingest: u64) -> bool {
+    fn covers_at(&self, start: u64, end: u64, ingest: u64, boot: u64, utc: u64) -> bool {
+        if !self.trusted_at(boot, utc) || start > end || end > utc || ingest > boot {
+            return false;
+        }
         let observed = i128::from(end) - i128::from(ingest);
         let offset = i128::from(self.utc_ns) - i128::from(self.boot_ns);
-        start <= end
-            && start / SECOND >= MIN_VALID_UTC_SECS
-            && self.boot_ns.abs_diff(ingest) <= VALID_FOR_NS
-            && self.utc_ns.abs_diff(start) <= VALID_FOR_NS
-            && observed.abs_diff(offset) <= u128::from(MAX_ERROR_NS)
+        let drift = (boot - self.boot_ns).abs_diff(utc - self.utc_ns);
+        let total =
+            u128::from(self.estimated_error_ns) + u128::from(drift) + observed.abs_diff(offset);
+        start / SECOND >= MIN_VALID_UTC_SECS
+            && boot - ingest <= VALID_FOR_NS
+            && utc - start <= VALID_FOR_NS
+            && total <= u128::from(MAX_ERROR_NS)
     }
 }
 
@@ -387,10 +395,34 @@ mod tests {
             utc_ns: utc,
         };
         assert!(good.trusted_at(100, utc));
-        assert!(good.covers_interval(utc, utc, 100));
-        assert!(!good.covers_interval(utc + 1, utc, 100));
-        assert!(!good.covers_interval(utc, utc + MAX_ERROR_NS + 1, 100));
-        assert!(!good.covers_interval(utc, utc, 101 + VALID_FOR_NS));
+        assert!(good.covers_at(utc, utc, 100, 100, utc));
+        assert!(!good.covers_at(utc + 1, utc, 100, 101, utc + 1));
+        // Even a consistent offset cannot make a future observation valid.
+        assert!(!good.covers_at(utc, utc + 1, 101, 100, utc));
+        assert!(!good.covers_at(utc, utc, 101, 100, utc));
+        assert!(!good.covers_at(utc, utc + 1, 100, 100, utc));
+        let remaining = MAX_ERROR_NS - good.estimated_error_ns;
+        assert!(good.covers_at(
+            utc,
+            utc + remaining,
+            100,
+            100 + MAX_ERROR_NS,
+            utc + MAX_ERROR_NS
+        ));
+        assert!(!good.covers_at(
+            utc,
+            utc + remaining + 1,
+            100,
+            100 + MAX_ERROR_NS,
+            utc + MAX_ERROR_NS
+        ));
+        assert!(!good.covers_at(
+            utc,
+            utc + remaining,
+            100,
+            100 + MAX_ERROR_NS,
+            utc + MAX_ERROR_NS + 1
+        ));
         assert!(!good.trusted_at(99, utc));
         assert!(!good.trusted_at(100, utc + MAX_STEP_NS + 1));
         assert!(!good.trusted_at(101 + VALID_FOR_NS, utc + 1 + VALID_FOR_NS));

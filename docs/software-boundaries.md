@@ -73,7 +73,9 @@ independent measurement against a calibrated reference.
 endpoint provision `new_mutual_tls` with a dedicated CA and client identity.
 Automatic proxy discovery, redirects and HTTP retries are disabled. Create
 spans with `process_host_span` and a fresh `host_clock::measure()` result.
-The original time flag, boot stamp and UTC interval must agree. The legacy
+The original time flag, boot stamp and UTC interval must agree. Reject future
+ingest and end timestamps. The estimate, clock drift and span offset mismatch
+must fit a single 50 ms budget. The legacy
 `process_span` method remains available for synthetic loopback tests.
 Provide fresh evidence to `send_with_time` before each transfer. An expired
 measurement after staging leaves a pending record for reconciliation.
