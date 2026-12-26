@@ -45,10 +45,14 @@ fn with_key(key: &str, priority: EventPriority, tag: u8) -> TransportEvent {
         "transport_mode": "listen_only",
         "privacy": {"scrubbed": true},
         "time": {"time_trusted": false},
-        "checksum_sha256": "a".repeat(64),
         "value": 12
     });
-    let guarded = GuardedEvent::new(key, &serde_json::to_vec(&payload).unwrap(), priority).unwrap();
+    let guarded = GuardedEvent::new(
+        key,
+        &velox_bridge::encode_envelope(&payload).unwrap(),
+        priority,
+    )
+    .unwrap();
     TransportEvent::new(guarded, TraceId::new([tag; 16]).unwrap()).unwrap()
 }
 

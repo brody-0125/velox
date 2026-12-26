@@ -15,12 +15,11 @@ use velox_bridge::{
 };
 
 fn envelope() -> serde_json::Value {
-    json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false},
-        "checksum_sha256":"a".repeat(64),"value":12})
+    json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false},"value":12})
 }
 
 fn event(priority: EventPriority, id: u8) -> TransportEvent {
-    let payload = serde_json::to_vec(&envelope()).unwrap();
+    let payload = velox_bridge::encode_envelope(&envelope()).unwrap();
     let guarded = GuardedEvent::new("telemetry/sample", &payload, priority).unwrap();
     TransportEvent::new(guarded, TraceId::new([id; 16]).unwrap()).unwrap()
 }
@@ -178,7 +177,7 @@ fn configuration_and_typed_packet_reject_outside_lab_limits() {
     value["padding"] = json!("x".repeat(1_200));
     let guarded = GuardedEvent::new(
         "telemetry/sample",
-        &serde_json::to_vec(&value).unwrap(),
+        &velox_bridge::encode_envelope(&value).unwrap(),
         NormalTelemetry,
     )
     .unwrap();

@@ -141,9 +141,9 @@ mod tests {
         let dictionary = b"telemetry";
         let hash = format!("{:x}", Sha256::digest(dictionary));
         let mut compressor = ZstdDictBatchCompressor::new(dictionary, 8, &hash, 1, 4096).unwrap();
-        let payload = serde_json::to_vec(&json!({
+        let payload = crate::encode_envelope(&json!({
             "transport_mode": "listen_only", "privacy": {"scrubbed": true},
-            "time": {"time_trusted": true}, "checksum_sha256": "a".repeat(64)
+            "time": {"time_trusted": true}
         }))
         .unwrap();
         let mut d = GuardedTelemetryDispatcher::new(4096, 500).unwrap();
@@ -177,7 +177,7 @@ mod tests {
         let hash = format!("{:x}", Sha256::digest(dictionary));
         let mut c = ZstdDictBatchCompressor::new(dictionary, 8, &hash, 1, 16384).unwrap();
         let mut d = GuardedTelemetryDispatcher::new(16384, 500).unwrap();
-        let p=serde_json::to_vec(&json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false},"checksum_sha256":"a".repeat(64)})).unwrap();
+        let p=crate::encode_envelope(&json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false}})).unwrap();
         d.enqueue("telemetry/speed", &p, EventPriority::NormalTelemetry, 0)
             .unwrap();
         let b = d.flush().unwrap();

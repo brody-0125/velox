@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 use serde_json::{json, Value};
 use std::{collections::HashMap, io, sync::Arc};
+pub use velox_egress_guard::{encode_envelope, BATCH_SUBJECT, LOCAL_TIME_SUBJECT};
 use velox_egress_guard::{inspect_envelope, EnvelopeFacts};
-pub use velox_egress_guard::{BATCH_SUBJECT, LOCAL_TIME_SUBJECT};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 pub mod local_access;
 pub mod local_transport;
@@ -315,7 +315,7 @@ pub enum BridgeError {
 mod tests {
     use super::*;
     fn envelope() -> Vec<u8> {
-        serde_json::to_vec(&json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false,"ts_utc":null},"checksum_sha256":"a".repeat(64),"signal":"speed","value":12})).unwrap()
+        encode_envelope(&json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false,"ts_utc":null},"signal":"speed","value":12})).unwrap()
     }
     #[test]
     fn critical_immediate_does_not_drop_normal_batch() {
@@ -380,7 +380,7 @@ mod tests {
         let mut sink = FailingSink { calls: 0 };
         let mut trusted: Value = serde_json::from_slice(&envelope()).unwrap();
         trusted["time"]["time_trusted"] = json!(true);
-        let p = serde_json::to_vec(&trusted).unwrap();
+        let p = encode_envelope(&trusted).unwrap();
         assert!(matches!(
             h.forward_to_remote(&mut sink, "raw_can.1", &p, 10),
             Err(BridgeError::Egress(_))

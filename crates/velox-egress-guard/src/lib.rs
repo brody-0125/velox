@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use velox_contracts::{parse_unique_json, validate_cross_rules, ContractError};
 
 pub const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
@@ -78,13 +79,31 @@ fn namespace(key: &str) -> Option<Namespace> {
     }
 }
 
+/// Producer helper. The checksum covers the compact, recursively key-sorted
+/// JSON object, excluding only its top-level checksum. It authenticates no peer.
+/// Never call this to repair a received envelope.
+pub fn encode_envelope(value: &Value) -> Result<Vec<u8>, serde_json::Error> {
+    let mut event = value.clone();
+    let checksum = content_digest(&mut event)?;
+    event["checksum_sha256"] = Value::String(checksum);
+    serde_json::to_vec(&event)
+}
+fn content_digest(event: &mut Value) -> Result<String, serde_json::Error> {
+    event
+        .as_object_mut()
+        .ok_or_else(|| serde_json::Error::io(std::io::ErrorKind::InvalidInput.into()))?
+        .remove("checksum_sha256");
+    event.sort_all_objects();
+    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(event)?)))
+}
+
 /// Check plaintext before staging. A boot-relative observation can stay local.
 pub fn inspect_envelope(key: &str, raw_payload: &[u8]) -> Result<EnvelopeFacts, &'static str> {
     let namespace = namespace(key).ok_or("FORBIDDEN_KEY")?;
     if raw_payload.is_empty() || raw_payload.len() > MAX_ENVELOPE_BYTES {
         return Err("INVALID_PAYLOAD_SIZE");
     }
-    let event = parse_unique_json(raw_payload).map_err(|_| "INVALID_JSON")?;
+    let mut event = parse_unique_json(raw_payload).map_err(|_| "INVALID_JSON")?;
     if forbidden_fields(&event) {
         return Err("FORBIDDEN_PAYLOAD_FIELD");
     }
@@ -100,6 +119,11 @@ pub fn inspect_envelope(key: &str, raw_payload: &[u8]) -> Result<EnvelopeFacts, 
     let time_trusted = event["time"]["time_trusted"] == true;
     if key == LOCAL_TIME_SUBJECT && time_trusted {
         return Err("FORBIDDEN_KEY");
+    }
+    let claimed = event["checksum_sha256"].take();
+    let actual = content_digest(&mut event).map_err(|_| "INVALID_JSON")?;
+    if claimed != actual {
+        return Err("CHECKSUM_MISMATCH");
     }
     Ok(EnvelopeFacts {
         namespace,
@@ -124,10 +148,10 @@ mod tests {
     use super::*;
     use serde_json::json;
     fn envelope() -> Value {
-        json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false,"ts_utc":null},"checksum_sha256":"b".repeat(64),"value":12})
+        json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false,"ts_utc":null},"value":12})
     }
     fn decision(k: &str, v: &Value) -> EgressDecision {
-        evaluate_remote_egress(k, &serde_json::to_vec(v).unwrap())
+        evaluate_remote_egress(k, &encode_envelope(v).unwrap())
     }
     #[test]
     fn deny_local_and_raw_paths() {

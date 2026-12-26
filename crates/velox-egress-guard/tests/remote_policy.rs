@@ -1,15 +1,17 @@
 use serde_json::json;
-use velox_egress_guard::{evaluate_remote_egress, MAX_ENVELOPE_BYTES};
+use velox_egress_guard::{encode_envelope, evaluate_remote_egress, MAX_ENVELOPE_BYTES};
 
 fn envelope(trusted: bool) -> String {
-    json!({
-        "transport_mode": "listen_only",
-        "privacy": {"scrubbed": true},
-        "time": {"time_trusted": trusted, "ts_utc": null},
-        "checksum_sha256": "c".repeat(64),
-        "value": 12
-    })
-    .to_string()
+    String::from_utf8(
+        encode_envelope(&json!({
+            "transport_mode": "listen_only",
+            "privacy": {"scrubbed": true},
+            "time": {"time_trusted": trusted, "ts_utc": null},
+            "value": 12
+        }))
+        .unwrap(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -86,15 +88,44 @@ fn duplicate_decoded_names_are_invalid_in_every_object_scope() {
             r#""time_trusted":true"#,
             r#""time_trusted":false,"time_tr\u0075sted":true"#,
         ),
-        body.replace("12", r#"[{"a":1,"\u0061":2}]"#),
+        body.replace(r#""value":12"#, r#""value":[{"a":1,"\u0061":2}]"#),
         format!("{body}{{}}"),
     ] {
         let result = evaluate_remote_egress("telemetry/test", input.as_bytes());
         assert!(!result.allow);
         assert_eq!(result.reason, "INVALID_JSON");
     }
-    let distinct = body.replace("12", r#"[{"a":1},{"a":2}]"#);
-    assert!(evaluate_remote_egress("telemetry/test", distinct.as_bytes()).allow);
+    let mut distinct: serde_json::Value = serde_json::from_str(&body).unwrap();
+    distinct["value"] = json!([{"a":1},{"a":2}]);
+    assert!(evaluate_remote_egress("telemetry/test", &encode_envelope(&distinct).unwrap()).allow);
+}
+
+#[test]
+fn full_envelope_integrity_is_checked_before_use() {
+    let original: serde_json::Value = serde_json::from_str(&envelope(false)).unwrap();
+    for (path, replacement) in [
+        ("/time/time_trusted", json!(true)),
+        ("/value", json!(13)),
+        ("/checksum_sha256", json!("0".repeat(64))),
+    ] {
+        let mut changed = original.clone();
+        *changed.pointer_mut(path).unwrap() = replacement;
+        let decision =
+            evaluate_remote_egress("telemetry/test", &serde_json::to_vec(&changed).unwrap());
+        assert_eq!(decision.reason, "CHECKSUM_MISMATCH");
+    }
+    let mut event: serde_json::Value = serde_json::from_str(&envelope(true)).unwrap();
+    event["value"] = json!({"z":1.2345678901234567,"a":[123,45]});
+    let bytes = encode_envelope(&event).unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        evaluate_remote_egress(
+            "telemetry/test",
+            &serde_json::to_vec_pretty(&parsed).unwrap()
+        )
+        .allow
+    );
+    assert!(encode_envelope(&json!([])).is_err());
 }
 
 #[test]

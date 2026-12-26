@@ -3,6 +3,7 @@ use crate::{
     AdaptiveEdgeSampler, SampleDecision, SpanSampleInput,
 };
 use serde_json::{json, Value};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use velox_bridge::{
     CompressedBatch, CompressionError, DispatchAction, EgressError, EventPriority, GuardedBatch,
@@ -130,15 +131,10 @@ impl OtlpExportPipeline {
         };
         if !sample.time_trusted {
             return Ok(ExportOutcome::LocalOnly(GuardedEvent::new(
-                &key,
-                &serde_json::to_vec(&event)?,
-                priority,
+                &key, &event, priority,
             )?));
         }
-        match self
-            .dispatcher
-            .enqueue(&key, &serde_json::to_vec(&event)?, priority, now_ms)?
-        {
+        match self.dispatcher.enqueue(&key, &event, priority, now_ms)? {
             DispatchAction::Buffered => Ok(ExportOutcome::Buffered),
             DispatchAction::SendImmediate(e) => Ok(ExportOutcome::SendImmediateRaw(e)),
             DispatchAction::SendBatch(b) => self.compress(b),
@@ -157,10 +153,9 @@ impl OtlpExportPipeline {
         }
     }
 }
-fn envelope(body: Value, trusted: bool) -> Result<Value, serde_json::Error> {
-    let sha = format!("{:x}", Sha256::digest(serde_json::to_vec(&body)?));
-    Ok(
-        json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":trusted,"ts_utc":null},"checksum_sha256":sha,"span":body}),
+fn envelope(body: Value, trusted: bool) -> Result<Vec<u8>, serde_json::Error> {
+    velox_bridge::encode_envelope(
+        &json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":trusted,"ts_utc":null},"span":body}),
     )
 }
 pub(crate) fn span_from_event(event: &GuardedEvent) -> Result<Value, serde_json::Error> {

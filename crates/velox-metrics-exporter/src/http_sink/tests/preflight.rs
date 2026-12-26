@@ -11,12 +11,11 @@ fn batch(tag: u8, trusted: bool) -> (GuardedBatch, CompressedBatch) {
             "transport_mode":"listen_only",
             "privacy":{"scrubbed":true},
             "time":{"time_trusted":time_trusted},
-            "checksum_sha256":"a".repeat(64),
             "span":{"name":"collect","tag":tag}
         });
         let event = GuardedEvent::new(
             "telemetry/speed",
-            &serde_json::to_vec(&data).unwrap(),
+            &velox_bridge::encode_envelope(&data).unwrap(),
             EventPriority::NormalTelemetry,
         )
         .unwrap();
@@ -168,7 +167,7 @@ async fn rejects_relabelled_local_data_and_mismatched_gateway_bytes_before_conne
     no_span.as_object_mut().unwrap().remove("span");
     let non_otlp = GuardedEvent::new(
         "telemetry/speed",
-        &serde_json::to_vec(&no_span).unwrap(),
+        &velox_bridge::encode_envelope(&no_span).unwrap(),
         EventPriority::CriticalAudit,
     )
     .unwrap();
