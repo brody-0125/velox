@@ -6,6 +6,30 @@ validated offline replay result, a signed statement, the temporary signer's
 public key and a verification summary. No registry upload or installation
 occurs. Release stays on **HOLD** even when every software check passes.
 
+## Check the native test fixture
+
+Two builds of the same source can select different CPU features. The
+GNU/Linux amd64 precompiler passes an explicit baseline target to
+[Wasmtime](https://docs.wasmtime.dev/api/wasmtime/struct.Config.html#method.target)
+so the runner's optional features do not determine the module. This applies
+to ahead-of-time compilation. The runtime still enforces the engine,
+configuration, signature and architecture checks.
+
+The [fixture pins](../deploy/container/lab-aot.sha256) cover the compiled
+module, manifest, signature and public key. The workspace job, Docker build
+and lab entrypoint check those bytes before using them. Image inspection
+compares the packaged pins to the requested Git revision before replay.
+Offline verification checks the four file hashes and the pin file hash
+in the signed SPDX document against the verifier checkout.
+
+Use the verifier and pins from the revision under review. Earlier evidence
+without pins requires its original verifier. A mismatch stops the current
+check. Review the source, toolchain and target, then reproduce the fixture
+on independent builders before changing any pin. Never refresh expected
+values from a failing image. The publicly known fixture key cannot serve
+as a release credential. Matching these files does not imply identical
+container timestamps, image IDs or lab signing keys.
+
 ## Reproduce one image
 
 Run from a clean checkout with Docker BuildKit, Git, Python 3.11+ and OpenSSL 3.

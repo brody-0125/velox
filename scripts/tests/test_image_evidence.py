@@ -99,11 +99,56 @@ class ImageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build.source_hash([("a", b"b"), ("a", b"c")])
 
+    def fixture_doc(self):
+        raw = (SCRIPTS.parent / evidence.PIN_FILE).read_bytes()
+        hashes = {**evidence.fixture_pins(raw), evidence.IMAGE_PINS: build.sha(raw)}
+        return raw, {"files": [
+            {"fileName": "." + path, "checksums": [sbom.checksum(digest)]}
+            for path, digest in hashes.items()
+        ]}
+
+    def test_lab_aot_pins_are_complete_and_use_fixed_paths(self):
+        raw, doc = self.fixture_doc()
+        evidence.check_fixture_inventory(doc, raw)
+        lines = raw.splitlines(keepends=True)
+        for changed in [b"", b"".join(lines[1:]), raw + lines[0], raw.replace(b"test-only.pub", b"../other"),
+                        raw.replace(b"test-only.pub", b"test-only.sig"), b"z" + raw[1:]]:
+            with self.assertRaises(ValueError):
+                evidence.fixture_pins(changed)
+
+    def test_lab_aot_inventory_rejects_changed_missing_and_duplicate_hashes(self):
+        raw, doc = self.fixture_doc()
+        for i in range(len(doc["files"])):
+            for action in ("remove", "change", "duplicate-file", "duplicate-digest", "alias"):
+                altered = copy.deepcopy(doc)
+                entries = altered["files"]
+                if action == "remove":
+                    entries.pop(i)
+                elif action == "change":
+                    entries[i]["checksums"][0]["checksumValue"] = "0" * 64
+                elif action == "duplicate-file":
+                    entries.append(entries[i])
+                elif action == "alias":
+                    entries.append({"fileName": "./opt/velox/../velox/fixture/test-only.sig"})
+                else:
+                    entries[i]["checksums"] *= 2
+                with self.subTest(index=i, action=action), self.assertRaises(ValueError):
+                    evidence.check_fixture_inventory(altered, raw)
+
+    def test_signature_alone_cannot_authorize_changed_native_fixture(self):
+        data = {name: build.canonical({"fixture": name}) for name in evidence.NAMES}
+        _, doc = self.fixture_doc()
+        doc["files"][0]["checksums"][0]["checksumValue"] = "1" * 64
+        data["velox.spdx.json"] = build.canonical(doc)
+        with TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "fixture inventory differs"):
+            evidence.capture(Path(tmp) / "bundle", DIGEST, REVISION, data, {"cargo": 3}, "f" * 64)
+
     def lab(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         dest = Path(tmp.name) / "bundle"
         data = {name: build.canonical({"fixture": name}) for name in evidence.NAMES}
+        data["velox.spdx.json"] = build.canonical(self.fixture_doc()[1])
         result = evidence.capture(dest, DIGEST, REVISION, data, {"cargo": 3}, "f" * 64)
         return dest, result
 

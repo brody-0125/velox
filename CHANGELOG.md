@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Sealed Linux replay, per-message peer credentials, measured NTS clock evidence and authenticated HTTP offload.
 - Atomic HTTP outbox, durable duplicate suppression, receipt reconciliation and interruption tests.
 - Per-image SPDX inventory, offline container replay and independent signature checks for lab review.
+- Baseline GNU/Linux amd64 AOT compilation and pinned lab fixture hashes checked before replay and during offline verification.
 
 - Scoped offline blueprint evidence receipts, explicit baseline comparison and independent CI artifacts.
 

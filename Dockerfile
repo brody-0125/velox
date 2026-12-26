@@ -9,6 +9,8 @@ COPY adapters ./adapters
 COPY examples ./examples
 RUN cargo fetch --locked
 RUN --network=none cargo run --locked --offline -p velox-runtime --example build_lab_aot -- /lab-fixture
+COPY deploy/container/lab-aot.sha256 deploy/container/
+RUN --network=none cd /lab-fixture && sha256sum --strict --check /src/deploy/container/lab-aot.sha256
 COPY scripts/image_build.py scripts/
 COPY Dockerfile ./
 COPY deploy/container/run-aot-lab.sh deploy/container/
@@ -17,6 +19,7 @@ FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0
 RUN mkdir -p /data /opt/velox && chown 10001:10001 /data
 COPY --from=build /src/target/release/rt_collector /src/target/release/signal_sentinel /src/target/release/spool_writer /src/target/release/metrics_exporter /src/target/release/local_diag_cli /src/target/release/velox_runtime /src/target/release/vss_adapter /usr/local/bin/
 COPY --from=build /lab-fixture /opt/velox/fixture
+COPY --from=build /src/deploy/container/lab-aot.sha256 /opt/velox/lab-aot.sha256
 COPY --from=build /lab-build.json /opt/velox/lab-build.json
 COPY canonical_model /opt/velox/canonical_model
 COPY adapters /opt/velox/adapters

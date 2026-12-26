@@ -99,6 +99,7 @@ jobs:
       - name: AOT-only process evidence
         run: |
           cargo run --locked --offline -p velox-runtime --example build_lab_aot -- "$RUNNER_TEMP/velox-aot"
+          (cd "$RUNNER_TEMP/velox-aot" && sha256sum --strict --check "$GITHUB_WORKSPACE/deploy/container/lab-aot.sha256")
           VELOX_RUNTIME_AOT_FIXTURE="$RUNNER_TEMP/velox-aot" cargo test --locked --offline -p velox-runtime --no-default-features --features aot --test aot_runtime -- --ignored
           cargo tree --locked --offline -p velox-runtime --no-default-features --features aot -e normal > "$RUNNER_TEMP/aot-deps.txt"
           ! grep -E 'cranelift-codegen|wasmtime-internal-cranelift' "$RUNNER_TEMP/aot-deps.txt"
