@@ -187,19 +187,29 @@ describes the loopback queue. Use the chrony reports for the observed delay.
 
 ```bash
 scripts/test-time-retention.sh ./lab-output-soak --soak-seconds 72000
+scripts/test-time-retention.sh ./lab-output-single --soak-single-seconds 72000
 python3 -I scripts/retention_calendar.py ./lab-output-calendar
 ```
 
-The first command observes 20 hours of monotonic time, requests a new
-measurement before HTTP, and samples once a minute. It stops the receiver
-each hour, reopens the database, verifies an independent backup copy and
-compares the sender ledger. After 10 hours it restores a verified backup
-into a fresh directory and continues there. It checks the first backup again
-at the end. Inspect `samples.jsonl`, `report.json` and the checkpoint
-inventories. The script records time-based denials separately from
-uncertain HTTP outcomes. It never retries the same staged delivery.
+The first two commands each observe 20 hours of monotonic time. The first
+requests a new measurement before HTTP. The second uses the original reading
+for both checks. Both start with a confirmed transfer and then sample once
+per minute. Each hour, the harness stops the receiver, reopens the database,
+verifies a backup copy and compares the sender ledger. After 10 hours it
+restores the verified backup into a fresh directory and continues there.
+At the end it verifies the first backup again.
 
-The second command writes 16,384 deterministic fixtures marked one hour
+Inspect `samples.jsonl`, `report.json` and the checkpoint inventories. Count
+the initial transfer separately from scheduled samples. Check the longest
+process duration, observations over 12 seconds, skipped slots, time-based
+denials and uncertain HTTP outcomes. A 120-second supervisor deadline allows
+for slow storage and process shutdown during a soak. The sender still enforces
+its original clock limits and 3-second HTTP timeout. A failed supervised
+probe stops the run and leaves `interrupted.json` if the marker can be written.
+Preserve both stores and reconcile the actual records before further action.
+Treat an incomplete run separately. Never retry the same staged delivery.
+
+The final command writes 16,384 deterministic fixtures marked one hour
 apart starting on 1 January 2028. It restores a copy at day 180, verifies
 the original receipt at each checkpoint and exercises refusal at capacity.
 The final event label is 16,383 hours after the first. The command leaves
