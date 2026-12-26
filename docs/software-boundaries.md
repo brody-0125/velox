@@ -60,9 +60,12 @@ socket, unsupported output, selection change or failed query yields no usable
 evidence. The report omits time-server addresses and absolute timestamps.
 
 The selected and combined sources must all report NTS and authenticated,
-valid server packets. The selected reference must be at most 300 seconds
-old. Add absolute correction, half the root delay rounded up, root dispersion,
-the query interval and decimal rounding allowance. The lab rejects estimates
+valid server packets. Check the latest poll and last good sample for every
+contributor. The selected reference and each sample must be at most 300 seconds
+old. Add absolute correction, half the root delay rounded up and root dispersion.
+Take the larger of that estimate and the worst source's adjusted offset
+magnitude plus root distance. Add the query interval and decimal rounding
+allowance. The lab rejects estimates
 above 50 ms, queries over 100 ms, wall/boot discrepancies above 2 ms,
 resume transitions and evidence older than 250 ms. These thresholds implement
 a conservative local policy based on [chrony tracking and NTP reports](https://chrony-project.org/doc/4.6/chronyc.html).
@@ -77,8 +80,11 @@ The original time flag, boot stamp and UTC interval must agree. Reject future
 ingest and end timestamps. The estimate, clock drift and span offset mismatch
 must fit a single 50 ms budget. The legacy
 `process_span` method remains available for synthetic loopback tests.
-Provide fresh evidence to `send_with_time` before each transfer. An expired
-measurement after staging leaves a pending record for reconciliation.
+Provide fresh evidence to `send_with_time` before each transfer. For slow
+storage, `send_with_time_recheck` also measures after the durable write and
+requires [continuity between readings](time-retention.md#decide-whether-to-send).
+If authorization fails after staging and before HTTP starts, the journal
+retains the full batch as `clock-expired`. Upgrade readers before writers.
 The host must verify how a real server enforces client certificates.
 
 ## Reconcile delivery
@@ -109,6 +115,8 @@ filesystem can lose all contents at reboot.
 5. Pause writers and inspect the redacted report. Compare ID, count, wire digest
    and receiver storage manifest independently. Quarantine any mismatch.
    Only operators with downstream evidence can resolve uncertain delivery.
+   The [local archive verifier](time-retention.md#restore-and-reconcile) checks
+   a pinned backup against the complete synthetic sender inventory.
 
 ```sh
 cargo run --locked --offline -p velox-spool --example reconcile_http -- PRIMARY FALLBACK

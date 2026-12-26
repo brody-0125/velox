@@ -4,10 +4,11 @@ The [verification workflow](../.github/workflows/pr-ci.yml) runs on pull request
 
 ## Read a verification run
 
-1. Open the run summary. Each job checks that its actual Git `HEAD` matches the Actions event SHA. On pull requests, Actions checks out the synthetic merge candidate, not the source branch head. Each job checks the merge commit's ordered parents against the event's base and head SHAs; this works even with a shallow checkout. A mismatch fails the job before it runs tests.
+1. Open the run summary. Each job checks that its actual Git `HEAD` matches the Actions event SHA. On pull requests, Actions checks out the synthetic merge candidate. The workspace and native jobs also compare the merge commit's ordered parents with the event's base and head SHAs. A mismatch fails the job before it runs tests.
 2. Compare runner image, Rust compiler, and `Cargo.lock` digest before comparing timings. This record identifies what the job tested; it does not attest to the integrity of a pull request's own code.
 3. Open the job's named steps for timings and failures. `workspace` checks formatting, Clippy, Rust and Python tests, golden outputs, local replay, and AOT-only behavior. `native-zenoh` builds the pinned native dependency and tests actual loopback. Their timeouts are 25 and 15 minutes, respectively.
 4. `offline-image` builds the event revision, checks the installed files and runs the AOT image with networking disabled. It has a 35-minute timeout and retains [signed lab evidence](image-evidence.md) for 14 days. The inventory is specific to that image ID. Keep the fingerprint and image ID from the capture log separately for verification.
+5. `collector-recovery` fetches two digest-pinned Docker images and runs the [isolated OTLP outage test](time-retention.md#restart-a-real-collector-during-an-outage). Its log reports the number of distinct restored batches, spans and deduplicated retries. The timeout is 10 minutes. The namespace clock tests and long-duration runs remain local.
 
 GitHub documents [pull request merge-ref semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request), [concurrency groups](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency), and [job summaries](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary).
 

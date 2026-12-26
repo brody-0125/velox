@@ -20,8 +20,8 @@ The local AOT fixture generator uses a publicly known test signing key. Do not a
 | Boundary | Current limitation |
 |---|---|
 | Shared memory | Finite replay seals the snapshot and uses private cursors. Manual POSIX ring exercises still require cooperating owners and explicit lease management. Never grant an untrusted process that account. |
-| Freshness | NTS reports, capture-age bounds and clock epochs cover local evidence. Actual sensor timing, distributed synchronization and target deadlines still need measurement. |
-| Spool | HTTP receipts and pending attempts survive restart on the primary filesystem. Storage requires exclusive ownership, durable filesystem semantics and monitored capacity. Remote storage and exactly-once delivery remain unproven. |
+| Freshness | The [NTS tests](time-retention.md#decide-whether-to-send) cover contributors, clock loss and remeasurement after staging. The emulated reference shares the host clock. Actual sensor timing, distributed synchronization and target deadlines still need measurement. |
+| Spool | HTTP receipts and pending attempts survive restart on the primary filesystem. The [local restoration tests](time-retention.md#restore-and-reconcile) check pinned backups and compare sender and receiver records. Production storage, independent checkpoint custody and exactly-once delivery remain unproven. |
 | Transport | No production authenticated Zenoh or cellular path, no SOME/IP/DDS, no live KUKSA broker. |
 | Trust and privacy | The synthetic gate and loopback examples accept harness inputs. The Linux gate pins local processes. Field sensor identity, compromised peers and free-text privacy remain outside its scope. |
 | Release | [Signed image evidence](image-evidence.md) uses an ephemeral lab key. HSM trust, field key rotation, secure boot and deployment authority remain external. |

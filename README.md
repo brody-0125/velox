@@ -47,6 +47,7 @@ The default workspace does not require an installed Zenoh-pico library. Use the 
 - [Security boundaries and known gaps](docs/security.md)
 - [Guarded telemetry and HTTP receipt policy](docs/guarded-egress.md)
 - [Linux peer identity, clock evidence and recovery checks](docs/software-boundaries.md)
+- [Verify NTS continuity, persistent Collector queues and restored batches](docs/time-retention.md)
 - [Build and verify a signed inventory for a lab image](docs/image-evidence.md)
 - [Third-party dependencies and licensing](THIRD_PARTY.md)
 
