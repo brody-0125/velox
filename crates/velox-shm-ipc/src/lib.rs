@@ -3,6 +3,8 @@
 #[cfg(all(target_os = "linux", target_has_atomic = "64"))]
 #[allow(unsafe_code)]
 pub mod posix_spmr;
+#[cfg(all(target_os = "linux", target_has_atomic = "64"))]
+pub mod sealed;
 pub mod spmr_ring;
 pub mod traced_frame;
 #[cfg(all(target_os = "linux", target_has_atomic = "64"))]
