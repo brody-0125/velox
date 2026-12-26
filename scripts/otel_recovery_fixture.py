@@ -8,6 +8,7 @@ import shutil
 import socket
 import ssl
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lab_retention as store
@@ -31,7 +32,43 @@ def provision():
         for ext in ("key", "pem"):
             shutil.copyfile(directory / f"{peer}.{ext}", COLLECTOR / f"{peer}.{ext}")
         shutil.copyfile(directory / "ca.pem", COLLECTOR / f"{peer}-ca.pem")
-    (COLLECTOR / "queue").mkdir(mode=0o700)
+
+
+def inventory(path):
+    """Fingerprint the bounded, offline file_storage directory without TLS material."""
+    store.check_path(path, directory=True)
+    entries = {}
+    total = 0
+    for child in sorted(path.iterdir()):
+        store.check_path(child)
+        total += child.stat().st_size
+        store.require(len(entries) < 16 and total <= store.MAX_DB, "oversized queue")
+        entries[child.name] = store.digest(child.read_bytes())
+    store.require(total > 0, "empty queue")
+    return {"files": len(entries), "bytes": total, "sha256": store.digest(store.canonical(entries))}
+
+
+def recover(source, target, expected):
+    original = inventory(source)
+    store.require(original["sha256"] == expected, "queue checkpoint mismatch")
+    store.check_path(target, directory=True)
+    store.require(not any(target.iterdir()), "restore needs an empty volume")
+    for path in source.iterdir():
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with path.open("rb") as src, os.fdopen(os.open(target / path.name, flags, 0o600), "wb") as dst:
+            shutil.copyfileobj(src, dst)
+            dst.flush()
+            os.fsync(dst.fileno())
+    store.sync_dir(target)
+    store.require(original == inventory(target), "restored bytes differ")
+    return original
+
+
+def observe():
+    store.require(not (ROOT / "online").exists(), "backend already released")
+    print(json.dumps({"active_ns": time.monotonic_ns(),
+                      "boottime_ns": time.clock_gettime_ns(time.CLOCK_BOOTTIME),
+                      "refusals": (ROOT / "outage").stat().st_size}))
 
 
 def normalize(wire):
@@ -64,7 +101,8 @@ class Backend(BaseHTTPRequestHandler):
         store.require(peer == self.server.pin, "unexpected exporter identity")
         wire = normalize(self.rfile.read(size))
         if not (ROOT / "online").exists():
-            (ROOT / "outage").touch()
+            with (ROOT / "outage").open("ab") as marker:
+                marker.write(b".")
             self.reply(503)
             return
         archive = self.server.archive
@@ -146,7 +184,7 @@ def submit():
 
 
 def verify():
-    wait_for((ROOT / "done").exists, "restored exporter queue", 60)
+    wait_for((ROOT / "done").exists, "restored exporter queue", 150)
     report = json.loads((ROOT / "done").read_text())
     (count, head), _, saved = store.verify_snapshot(ROOT / "snapshot", report["snapshot_sha256"])
     store.require(count == N and head == report["chain_sha256"], "wrong inventory")
@@ -160,4 +198,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     store.require({name for _, name in socket.if_nameindex()} == {"lo"}, "missing isolation")
     {"serve": serve, "ready": lambda: wait_for((ROOT / "ready").exists, "fixtures"),
-     "submit": submit, "release": lambda: (ROOT / "online").touch(), "verify": verify}[sys.argv[1]]()
+     "observe": observe, "submit": submit, "release": lambda: (ROOT / "online").touch(),
+     "inspect": lambda: print(json.dumps(inventory(Path("/queue/lab")))),
+     "restore": lambda: print(json.dumps(recover(Path("/queue/lab"), Path("/restored/lab"), sys.argv[2]))),
+     "verify": verify}[sys.argv[1]]()

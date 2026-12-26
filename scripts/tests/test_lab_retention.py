@@ -15,7 +15,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import lab_retention as store
+import otel_recovery_fixture as queue
 import retention_calendar as calendar
+import test_otel_recovery as docker_lab
 
 
 def item(index, state="http-accepted"):
@@ -46,6 +48,39 @@ class RetentionTests(unittest.TestCase):
     def save(self, archive, i):
         raw = calendar.sample(i)
         return archive.retain(store.delivery_id(raw), raw, self.peer)
+
+    def test_restore_queue_requires_saved_pin_and_unused_destination(self):
+        self.root.mkdir(mode=0o700)
+        self.copy.mkdir(mode=0o700)
+        file = self.root / "queued"
+        store.empty_file(file)
+        file.write_bytes(b"original")
+        saved = queue.inventory(self.root)
+        file.write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "checkpoint mismatch"):
+            queue.recover(self.root, self.copy, saved["sha256"])
+        self.assertEqual(list(self.copy.iterdir()), [])
+        file.write_bytes(b"original")
+        self.assertEqual(queue.recover(self.root, self.copy, saved["sha256"]), saved)
+        with self.assertRaisesRegex(ValueError, "empty volume"):
+            queue.recover(self.root, self.copy, saved["sha256"])
+        (self.copy / "link").symlink_to(file)
+        with self.assertRaisesRegex(ValueError, "unsafe storage"):
+            queue.inventory(self.copy)
+
+    def test_collector_observations_require_progress_and_offline_silence(self):
+        def observe(running, count, elapsed):
+            readings = iter([dict(active_ns=0, boottime_ns=0, refusals=1),
+                             dict(active_ns=elapsed, boottime_ns=elapsed, refusals=count)])
+            with patch.object(docker_lab.time, "sleep"):
+                return docker_lab.observe_interval(lambda _: json.dumps(next(readings)), 10, running)
+
+        with self.assertRaisesRegex(RuntimeError, "retries stopped"):
+            observe(True, 1, 10**10)
+        with self.assertRaisesRegex(RuntimeError, "traffic"):
+            observe(False, 2, 10**10)
+        with self.assertRaisesRegex(RuntimeError, "discontinuity"):
+            observe(True, 3, 0)
 
     def test_exact_profile_rejects_relabeling_duplicate_keys_and_non_probe_content(self):
         good = calendar.sample(0)

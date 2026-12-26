@@ -193,6 +193,7 @@ fully local run with both images already present.
 
 ```bash
 python3 -I scripts/test_otel_recovery.py --pull
+python3 -I scripts/test_otel_recovery.py --hold-seconds 64800
 ```
 
 The [test configuration](../deploy/otel/retention-lab.yaml) uses Collector
@@ -200,10 +201,21 @@ Contrib 0.132.0, mTLS on both hops and a 128-request
 [persistent sending queue](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.132.0/exporter/exporterhelper/README.md#persistent-queue)
 with [file synchronization](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.132.0/extension/storage/filestorage/README.md).
 The two processes share an isolated Docker network namespace with no
-uplink. The receiver first returns HTTP 503. The test kills the Collector
-and starts a new one on the same queue volume. The backend also returns
-503 once after a commit to exercise duplicate detection. Test volumes and
-containers are removed on completion.
+uplink. The receiver first returns HTTP 503. After killing the Collector,
+the test records the size and SHA-256 inventory of the closed queue. It
+checks the digest again before copying to an empty volume, synchronizes the
+copy and verifies its bytes before starting a new Collector there. The
+queue copy excludes TLS credentials. The backend also returns 503 once
+after a commit to exercise duplicate detection. Test volumes and containers
+are removed on completion.
+
+The first command runs the short CI case. The second adds nine hours of
+retries and nine hours with the Collector stopped. The test checks the
+backend refusal counter every hour. It must advance during the outage and
+remain unchanged during offline storage. Compare the active and boot time
+deltas from the Linux guest with the requested intervals. The original and
+replacement volumes use the same Docker storage. This procedure exercises
+recovery from a process crash on one host.
 
 This experiment counts ingress HTTP responses, including an empty
 `partialSuccess` object. The Rust receipt policy continues to reject that
