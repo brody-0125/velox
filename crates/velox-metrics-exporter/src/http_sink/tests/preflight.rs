@@ -98,6 +98,35 @@ async fn rejects_relabelled_local_data_and_mismatched_gateway_bytes_before_conne
 }
 
 #[tokio::test]
+async fn gateway_rejects_equal_bytes_from_a_different_flush_before_connecting() {
+    let root = root();
+    let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1/traces", listener.local_addr().unwrap());
+    let sink = ResilientOtlpHttpSink::new(&url, 500, WireFormat::VeloxZstdGateway).unwrap();
+    let (original, _) = batch(7, true);
+    let (repeated, compressed) = batch(7, true);
+    assert_eq!(original.payload(), repeated.payload());
+    drop(repeated);
+    let item = ExportOutcome::SendBatchCompressed {
+        batch: original,
+        compressed,
+    };
+    let result = sink.send(item, &mut queue).await;
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    assert!(matches!(result, Err(SinkError::Rejected(ref s)) if s == "batch_mismatch"));
+    let paths = queue.segment_paths(SpoolClass::MediumWindow).unwrap();
+    let saved = std::fs::read_to_string(&paths[0]).unwrap();
+    assert_eq!(saved.matches("not-sent").count(), 2);
+    assert!(!saved.contains("delivery-unknown"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn failure_to_retain_an_unconfirmed_send_is_visible() {
     let root = root();
     std::fs::create_dir(&root).unwrap();

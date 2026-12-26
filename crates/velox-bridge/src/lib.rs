@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use serde_json::{json, Value};
-use std::{collections::HashMap, io};
+use std::{collections::HashMap, io, sync::Arc};
 use velox_egress_guard::{inspect_envelope, EnvelopeFacts};
 pub use velox_egress_guard::{BATCH_SUBJECT, LOCAL_TIME_SUBJECT};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
@@ -75,8 +75,13 @@ impl GuardedEvent {
         Ok(line)
     }
 }
+/// Immutable after flush. Value equality does not identify a particular flush.
+/// Use [`CompressedBatch::matches_batch`] to associate a frame with its records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuardedBatch {
+    // Each flush has a distinct allocation. Clones and frames share only this
+    // marker, so retaining a frame cannot extend the plaintext's lifetime.
+    origin: Arc<()>,
     payload: Vec<u8>,
     events: Vec<GuardedEvent>,
 }
@@ -135,6 +140,7 @@ impl TelemetryBatcher {
         }
         self.opened_ms = None;
         Some(GuardedBatch {
+            origin: Arc::new(()),
             payload: std::mem::take(&mut self.payload),
             events: std::mem::take(&mut self.events),
         })
