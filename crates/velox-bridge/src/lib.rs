@@ -45,6 +45,7 @@ pub struct GuardedEvent {
     payload: Vec<u8>,
     priority: EventPriority,
     facts: EnvelopeFacts,
+    host_time_checked: bool,
 }
 impl GuardedEvent {
     pub fn new(key: &str, payload: &[u8], priority: EventPriority) -> Result<Self, EgressError> {
@@ -54,7 +55,42 @@ impl GuardedEvent {
             payload: payload.into(),
             priority,
             facts,
+            host_time_checked: false,
         })
+    }
+    /// Bind an OTLP span to fresh evidence on the originating host. An ordinary
+    /// decoded envelope cannot set this private fact, even with a valid checksum.
+    pub fn new_observed_span(
+        key: &str,
+        payload: &[u8],
+        priority: EventPriority,
+        clock: &velox_os_adapters::host_clock::ClockEvidence,
+    ) -> Result<Self, EgressError> {
+        let mut event = Self::new(key, payload, priority)?;
+        let body: Value =
+            serde_json::from_slice(payload).map_err(|_| EgressError::Serialization)?;
+        let span = &body["span"];
+        let span_times = || {
+            let start = span["startTimeUnixNano"].as_str()?.parse().ok()?;
+            let end = span["endTimeUnixNano"].as_str()?.parse().ok()?;
+            let mut fields = span["attributes"]
+                .as_array()?
+                .iter()
+                .filter(|v| v["key"] == "velox.boot_time_ns");
+            let ingest = fields.next()?["value"]["intValue"].as_str()?.parse().ok()?;
+            fields.next().is_none().then_some((start, end, ingest))
+        };
+        if !event.time_trusted()
+            || !span_times()
+                .is_some_and(|(start, end, ingest)| clock.covers_span(start, end, ingest))
+        {
+            return Err(EgressError::Blocked("UNVERIFIED_HOST_TIME".into()));
+        }
+        event.host_time_checked = true;
+        Ok(event)
+    }
+    pub fn host_time_checked(&self) -> bool {
+        self.host_time_checked
     }
     pub fn time_trusted(&self) -> bool {
         self.facts.time_trusted
@@ -208,6 +244,13 @@ impl GuardedTelemetryDispatcher {
     ) -> Result<DispatchAction, EgressError> {
         self.batcher
             .enqueue(GuardedEvent::new(key, payload, priority)?, now)
+    }
+    pub fn enqueue_guarded(
+        &mut self,
+        event: GuardedEvent,
+        now: u64,
+    ) -> Result<DispatchAction, EgressError> {
+        self.batcher.enqueue(event, now)
     }
     pub fn poll(&mut self, now: u64) -> Result<Option<GuardedBatch>, EgressError> {
         self.batcher.poll(now)

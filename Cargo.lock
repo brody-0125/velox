@@ -1816,6 +1816,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "velox-egress-guard",
+ "velox-os-adapters",
  "velox-spool",
  "zstd",
 ]
@@ -1859,6 +1860,7 @@ dependencies = [
  "velox-bridge",
  "velox-contracts",
  "velox-metrics-ns",
+ "velox-os-adapters",
  "velox-spool",
 ]
 
@@ -1874,6 +1876,8 @@ name = "velox-os-adapters"
 version = "0.1.0"
 dependencies = [
  "rustix 0.38.44",
+ "serde",
+ "serde_json",
  "velox-bearer-arbiter",
 ]
 

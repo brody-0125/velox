@@ -4,6 +4,55 @@ use velox_bridge::{
 };
 use velox_spool::DeliveryState;
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn local_mutual_tls_requires_client_identity_and_off_host_rejects_unmeasured_time() {
+    use std::{
+        io::{BufRead, BufReader},
+        path::PathBuf,
+        process::{Command, Stdio},
+    };
+    let mut fixture = Command::new("python3")
+        .args(["-I", "-c", include_str!("mtls_fixture.py")])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(fixture.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let (dir, url): (PathBuf, String) = serde_json::from_str(&line).unwrap();
+    let ca = std::fs::read(dir.join("ca.pem")).unwrap();
+    let mut identity = std::fs::read(dir.join("sender.pem")).unwrap();
+    identity.extend(std::fs::read(dir.join("sender.key")).unwrap());
+    let store = root();
+    let mut queue = PersistentTelemetryQueue::new(store.join("p"), store.join("f"));
+    let mutual = |endpoint: &str| {
+        ResilientOtlpHttpSink::new_mutual_tls(endpoint, 3000, WireFormat::OtlpJson, &ca, &identity)
+    };
+    let remote = mutual("https://collector.invalid/v1/traces").unwrap();
+    assert!(
+        matches!(remote.send(observed(190),&mut queue).await,Err(SinkError::Rejected(ref s)) if s=="unverified_host_time")
+    );
+    let local = mutual(&url).unwrap();
+    assert!(mutual(&url.replace("https:", "http:")).is_err());
+    let uncredentialed = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .tls_built_in_root_certs(false)
+        .add_root_certificate(reqwest::Certificate::from_pem(&ca).unwrap())
+        .build()
+        .unwrap();
+    assert!(uncredentialed.post(url).send().await.is_err());
+    assert_eq!(
+        local.send(observed(191), &mut queue).await.unwrap(),
+        SinkReceipt::AcceptedByHttpEndpoint
+    );
+    assert!(fixture.wait().unwrap().success());
+    assert!(!dir.exists());
+    std::fs::remove_dir_all(store).unwrap();
+}
+
 fn batch(tag: u8, trusted: bool) -> (GuardedBatch, CompressedBatch) {
     let mut staging = TelemetryBatcher::new(4096, 100).unwrap();
     for time_trusted in [true, trusted] {

@@ -95,6 +95,34 @@ impl OtlpExportPipeline {
         observation: SpanObservation<'_>,
         now_ms: u64,
     ) -> Result<ExportOutcome, PipelineError> {
+        self.process(sample, observation, now_ms, None)
+    }
+    /// For authenticated off-host HTTP. Missing clock evidence demotes the
+    /// observation to a boot-relative record, with no UTC fields.
+    pub fn process_host_span(
+        &mut self,
+        sample: &SpanSampleInput,
+        observation: SpanObservation<'_>,
+        now_ms: u64,
+        clock: Option<&velox_os_adapters::host_clock::ClockEvidence>,
+    ) -> Result<ExportOutcome, PipelineError> {
+        let mut checked = *sample;
+        checked.time_trusted &= clock.is_some_and(|c| {
+            c.covers_span(
+                observation.start_utc_ns,
+                observation.end_utc_ns,
+                observation.ingest_boot_ns,
+            )
+        });
+        self.process(&checked, observation, now_ms, clock)
+    }
+    fn process(
+        &mut self,
+        sample: &SpanSampleInput,
+        observation: SpanObservation<'_>,
+        now_ms: u64,
+        clock: Option<&velox_os_adapters::host_clock::ClockEvidence>,
+    ) -> Result<ExportOutcome, PipelineError> {
         let SpanObservation {
             span_name,
             start_utc_ns: start_ns,
@@ -134,7 +162,11 @@ impl OtlpExportPipeline {
                 &key, &event, priority,
             )?));
         }
-        match self.dispatcher.enqueue(&key, &event, priority, now_ms)? {
+        let guarded = match clock {
+            Some(clock) => GuardedEvent::new_observed_span(&key, &event, priority, clock)?,
+            None => GuardedEvent::new(&key, &event, priority)?,
+        };
+        match self.dispatcher.enqueue_guarded(guarded, now_ms)? {
             DispatchAction::Buffered => Ok(ExportOutcome::Buffered),
             DispatchAction::SendImmediate(e) => Ok(ExportOutcome::SendImmediateRaw(e)),
             DispatchAction::SendBatch(b) => self.compress(b),
@@ -215,6 +247,11 @@ mod tests {
             matches!(p.poll(500).unwrap(),Some(ExportOutcome::SendBatchCompressed{batch,..})if batch.count()==1)
         );
         i.time_trusted = false;
+        let mut asserted = i;
+        asserted.time_trusted = true;
+        assert!(
+            matches!(p.process_host_span(&asserted,SpanObservation{span_name:"collect",start_utc_ns:100,end_utc_ns:101,canon_signal:"speed",ingest_boot_ns:9},501,None).unwrap(),ExportOutcome::LocalOnly(ev)if !ev.time_trusted() && !ev.host_time_checked() && !String::from_utf8_lossy(ev.payload()).contains("startTimeUnixNano"))
+        );
         assert!(
             matches!(p.process_span(&i,SpanObservation{span_name:"collect",start_utc_ns:100,end_utc_ns:101,canon_signal:"speed",ingest_boot_ns:9},501).unwrap(),ExportOutcome::LocalOnly(ev)if !String::from_utf8_lossy(ev.payload()).contains("startTimeUnixNano"))
         );
