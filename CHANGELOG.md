@@ -41,5 +41,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- Update the signing library to ed25519-dalek 3 with curve25519-dalek 5.1 in the lockfile (RUSTSEC-2026-0620). Replace the deprecated YAML stack (RUSTSEC-2024-0449) with a [bounded, single-document reader](docs/contracts.md#registry-and-projection-yaml).
+- Restrict guarded subjects to the telemetry and audit namespaces, reject duplicate JSON names and check service authorization against the subject.
+- Keep untrusted observations off remote transports, bind compressed gateway requests to their fallback records and require explicit HTTP trace receipts. See [migration and receipt rules](docs/guarded-egress.md).
 - Reject unsafe envelope fields, untrusted-clock remote sessions, unauthorized native paths, replayed audit evidence and mismatched signed artifacts.
 - Keep synthetic fixture keys, local observation and regulatory or safety qualification outside production trust and control boundaries.

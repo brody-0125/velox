@@ -1,9 +1,12 @@
 use crate::{export_pipeline::span_from_event, otlp_json::resource_spans, ExportOutcome};
 use reqwest::{Client, Url};
 use serde_json::{json, Value};
-use std::{io, time::Duration};
+use std::{io, slice, time::Duration};
 use velox_bridge::GuardedEvent;
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
+
+mod receipt;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireFormat {
     /// Standard OTLP/HTTP JSON. The custom dictionary batch is decoded locally into resourceSpans.
@@ -63,72 +66,62 @@ impl ResilientOtlpHttpSink {
         outcome: ExportOutcome,
         spool: &mut PersistentTelemetryQueue,
     ) -> Result<SinkReceipt, SinkError> {
-        let (events, batch, urgent) = match outcome {
+        let (events, gateway, urgent) = match &outcome {
             ExportOutcome::Dropped | ExportOutcome::Buffered => return Ok(SinkReceipt::NoSend),
             ExportOutcome::LocalOnly(e) => {
-                persist(spool, &[e], true, "local-only")?;
+                persist(spool, slice::from_ref(e), true, "local-only")?;
                 return Ok(SinkReceipt::LocallyPersisted);
             }
-            ExportOutcome::SendImmediateRaw(e) => (vec![e], None, true),
+            ExportOutcome::SendImmediateRaw(e) => (slice::from_ref(e), None, true),
             ExportOutcome::SendBatchCompressed { batch, compressed } => {
-                (batch.events().to_vec(), Some(compressed), false)
+                let gateway =
+                    (self.wire == WireFormat::VeloxZstdGateway).then_some((batch, compressed));
+                (batch.events(), gateway, false)
             }
         };
+        // ExportOutcome is public. Validate the actual records and bytes being sent
+        // even when they were assembled outside OtlpExportPipeline.
+        if events.iter().any(|e| !e.time_trusted()) {
+            persist(spool, events, urgent, "local-only")?;
+            return Err(SinkError::Rejected("untrusted_time".into()));
+        }
         // Retain the checked envelopes until an endpoint acceptance is observed.
         let request = self.client.post(self.endpoint.clone()).header(
             "X-Velox-Priority",
             if urgent { "critical-audit" } else { "normal" },
         );
-        let request = match (self.wire, batch) {
-            (WireFormat::VeloxZstdGateway, Some(batch)) => request
-                .header("Content-Type", "application/x-ndjson")
-                .header("Content-Encoding", "zstd")
-                .header("X-Velox-Dict-Id", batch.dict_id().to_string())
-                .header("X-Velox-Dict-Sha256", batch.dict_sha256())
-                .header("X-Velox-Original-Len", batch.original_len().to_string())
-                .body(batch.payload().to_vec()),
-            _ => {
+        let request = match gateway {
+            Some((original, batch)) => {
+                if !batch.time_trusted() || !batch.matches_batch(original) {
+                    persist(spool, events, urgent, "not-sent")?;
+                    return Err(SinkError::Rejected("batch_mismatch".into()));
+                }
+                request
+                    .header("Content-Type", "application/x-ndjson")
+                    .header("Content-Encoding", "zstd")
+                    .header("X-Velox-Dict-Id", batch.dict_id().to_string())
+                    .header("X-Velox-Dict-Sha256", batch.dict_sha256())
+                    .header("X-Velox-Original-Len", batch.original_len().to_string())
+                    .body(batch.payload().to_vec())
+            }
+            None => {
                 let spans: Result<Vec<Value>, _> = events.iter().map(span_from_event).collect();
                 let spans = spans.map_err(SinkError::Serialize)?;
+                if spans.iter().any(|s| !s.is_object()) {
+                    persist(spool, events, urgent, "not-sent")?;
+                    return Err(SinkError::Rejected("invalid_span".into()));
+                }
                 request.json(&resource_spans(spans))
             }
         };
-        let result = async {
-            let mut response = request.send().await.map_err(SinkError::Client)?;
-            if !response.status().is_success() {
-                return Err(SinkError::Rejected(format!(
-                    "http_{}",
-                    response.status().as_u16()
-                )));
-            }
-            // An OTLP partial-success response with rejected spans is not a complete acceptance.
-            let mut data = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(SinkError::Client)? {
-                if data.len().saturating_add(chunk.len()) > 64 * 1024 {
-                    return Err(SinkError::Rejected("oversize_response".into()));
-                }
-                data.extend_from_slice(&chunk);
-            }
-            let ack: Value = serde_json::from_slice(&data).map_err(SinkError::Serialize)?;
-            if !ack.is_object() {
-                return Err(SinkError::Rejected("invalid_response".into()));
-            }
-            if let Some(n) = ack.pointer("/partialSuccess/rejectedSpans") {
-                let rejected = n
-                    .as_u64()
-                    .or_else(|| n.as_str()?.parse().ok())
-                    .unwrap_or(u64::MAX);
-                if rejected > 0 {
-                    return Err(SinkError::Rejected("partial_success".into()));
-                }
-            }
-            Ok(SinkReceipt::AcceptedByHttpEndpoint)
-        }
-        .await;
+        let result = match request.send().await {
+            Ok(response) => receipt::check(response).await,
+            Err(error) => Err(SinkError::Client(error)),
+        };
         if result.is_err() {
-            persist(spool, &events, urgent, "delivery-unknown")?;
+            persist(spool, events, urgent, "delivery-unknown")?;
         }
-        result
+        result.map(|()| SinkReceipt::AcceptedByHttpEndpoint)
     }
 }
 fn persist(
@@ -189,7 +182,22 @@ mod tests {
         )
         .unwrap()
     }
-    fn mock(status: &'static str, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+    fn mock(
+        status: &'static str,
+        body: &'static str,
+    ) -> (String, std::thread::JoinHandle<Vec<u8>>) {
+        mock_response(
+            status,
+            "Content-Type: application/json\r\n",
+            body.to_owned(),
+        )
+    }
+
+    fn mock_response(
+        status: &'static str,
+        headers: &'static str,
+        body: String,
+    ) -> (String, std::thread::JoinHandle<Vec<u8>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/traces", l.local_addr().unwrap());
         let t = std::thread::spawn(move || {
@@ -221,8 +229,8 @@ mod tests {
                     }
                 }
             }
-            write!(s,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
-            String::from_utf8(data).unwrap()
+            write!(s,"HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            data
         });
         (url, t)
     }
@@ -246,7 +254,7 @@ mod tests {
             s.send(outcome(), &mut q).await.unwrap(),
             SinkReceipt::AcceptedByHttpEndpoint
         );
-        let text = t.join().unwrap();
+        let text = String::from_utf8(t.join().unwrap()).unwrap();
         assert!(text.contains("resourceSpans"));
         assert!(text.contains("velox-platform"));
         assert!(!text.contains("Content-Encoding: zstd"));
@@ -264,6 +272,84 @@ mod tests {
             .contains("delivery-unknown"));
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[tokio::test]
+    async fn only_clear_http_receipts_release_checked_events() {
+        let root = root();
+        let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
+        let json = "Content-Type: application/json; charset=utf-8\r\n";
+        let mut cases = vec![
+            ("202 Accepted", json, "{}".to_owned(), false),
+            ("200 OK", "", "{}".to_owned(), false),
+            (
+                "200 OK",
+                "Content-Type: text/plain\r\n",
+                "{}".to_owned(),
+                false,
+            ),
+            (
+                "200 OK",
+                "Content-Type: application/json\r\nContent-Type: text/plain\r\n",
+                "{}".to_owned(),
+                false,
+            ),
+            ("200 OK", json, format!("{{}}{}", " ".repeat(65534)), true),
+            ("200 OK", json, format!("{{}}{}", " ".repeat(65535)), false),
+        ];
+        for (body, accepted) in [
+            (r#"{"partialSuccess":false}"#, false),
+            (
+                r#"{"partialSuccess":{"rejectedSpans":0,"rejectedSpans":"0"}}"#,
+                false,
+            ),
+            (
+                r#"{"partialSuccess":{"rejectedSpans":1},"partialSuccess":{}}"#,
+                false,
+            ),
+            (
+                r#"{"partialSuccess":{"rejectedSpans":"0","errorMessage":"warning"}}"#,
+                true,
+            ),
+            (r#"{"partialSuccess":{"errorMessage":"warning"}}"#, true),
+            (
+                r#"{"partialSuccess":{"rejectedSpans":2,"errorMessage":"private-server-text"}}"#,
+                false,
+            ),
+        ] {
+            cases.push(("200 OK", json, body.to_owned(), accepted));
+        }
+        let mut uncertain = 0;
+        for (status, headers, body, accepted) in cases {
+            let (url, t) = mock_response(status, headers, body);
+            let sink = ResilientOtlpHttpSink::new(&url, 5000, WireFormat::OtlpJson).unwrap();
+            let result = sink.send(outcome(), &mut queue).await;
+            t.join().unwrap();
+            assert_eq!(
+                matches!(result, Ok(SinkReceipt::AcceptedByHttpEndpoint)),
+                accepted,
+                "{status} {headers} {result:?}"
+            );
+            if !accepted {
+                assert!(matches!(result, Err(SinkError::Rejected(_))));
+                assert!(!format!("{result:?}").contains("private-server-text"));
+                uncertain += 1;
+            }
+        }
+        let files = queue.segment_paths(SpoolClass::SecurityAudit).unwrap();
+        let mut records = 0;
+        for path in files {
+            let data = std::fs::read_to_string(path).unwrap();
+            assert!(!data.contains("private-server-text"));
+            for line in data.lines() {
+                let record: Value = serde_json::from_str(line).unwrap();
+                assert_eq!(record["delivery"], "delivery-unknown");
+                assert_eq!(record["event"]["span"]["name"], "collect");
+                records += 1;
+            }
+        }
+        assert_eq!(records, uncertain);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[tokio::test]
     async fn batch_uses_standard_otlp_json_not_custom_encoding() {
         let root = root();
@@ -300,7 +386,7 @@ mod tests {
             s.send(p.flush().unwrap().unwrap(), &mut q).await.unwrap(),
             SinkReceipt::AcceptedByHttpEndpoint
         );
-        let raw = t.join().unwrap();
+        let raw = String::from_utf8(t.join().unwrap()).unwrap();
         let (_, body) = raw.split_once("\r\n\r\n").unwrap();
         let v: Value = serde_json::from_str(body).unwrap();
         assert_eq!(
@@ -321,4 +407,6 @@ mod tests {
         )
         .is_err());
     }
+
+    mod preflight;
 }

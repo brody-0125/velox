@@ -3,10 +3,11 @@
 #[cfg(all(target_os = "linux", target_has_atomic = "64"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::{
-        env, fs,
+        env,
         io::{self, Write},
         time::{Duration, Instant},
     };
+    use velox_canonical_validate::read_lab_yaml;
     use velox_os_adapters::VehicleOsAdapter;
     use velox_shm_ipc::{ConsumerSlot, PosixSpmrMapping};
     use velox_vss_adapter::Adapter;
@@ -27,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if env::var("VELOX_VSS_DIRECTION").is_ok_and(|s| s != "CANONICAL_TO_VSS_READ_ONLY") {
         return Err("reverse projection forbidden".into());
     }
-    let adapter = Adapter::load(&fs::read_to_string(&a[2])?, &fs::read_to_string(&a[3])?)
+    let adapter = Adapter::load(&read_lab_yaml(&a[2])?, &read_lab_yaml(&a[3])?)
         .map_err(|e| format!("{e:?}"))?;
     let mut ring = PosixSpmrMapping::open_consumer(&a[1], ConsumerSlot::VssAdapter)
         .map_err(|e| format!("{e:?}"))?;

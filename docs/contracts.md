@@ -25,6 +25,24 @@ standard-derived candidates and existing lab coverage separately from runtime ID
 See the [typed observation contract](typed-observation-contract.md) for
 separately versioned offline fixtures. The v1 collector does not consume them.
 
+## Registry and projection YAML
+
+Use one UTF-8 document per file, up to 1 MiB each. The canonical validator,
+runtime catalog, VSS adapter and normalization example share the same
+reader and parser. The lab accepts explicit mappings and sequences up to
+32 levels deep and 65,536 parser nodes. Duplicate mapping keys, anchors,
+aliases, merge keys, non-finite floats and unsupported tags are rejected. Expand shared
+values explicitly before using a file that relied on anchors or merges.
+
+The file reader stops after at most one byte beyond the limit. In-memory
+parsing applies the same size limit. Syntax errors report a location when
+available, without copying source excerpts. Parsing and domain validation
+are separate steps. Registry IDs, permitted mappings and read-only
+direction still have to pass their existing checks.
+
+Run `cargo test --locked --offline -p velox-canonical-validate -p velox-vss-adapter`
+to check the input limits, registry and projection rules.
+
 ## VSS projection
 
 The separate [overlay](../adapters/vss/canonical_to_vss.yaml) binds to the canonical signal registry and COVESA Vehicle Signal Specification (VSS) 4.2. Only the two declared read-only sensor mappings are available. `Vehicle.Speed` converts m/s to km/h. Steering wheel angle converts radians to rounded degrees within the VSS int16 range when its positive-left convention is explicit.
@@ -33,7 +51,9 @@ The adapter produces local JSON Lines, not Eclipse KUKSA gRPC messages. It has n
 
 ## Guarded event
 
-Remote plaintext must use a concrete key and a JSON envelope with transport mode `listen_only`, explicit `privacy.scrubbed`, time trust and a SHA-256 field. The cross-rule validator checks digest format, not payload authenticity. The egress guard rejects named private fields and canonical-only subjects before offload. It does not prove that arbitrary free-text data has been anonymized.
+Follow the [guarded egress policy](guarded-egress.md) for subject syntax and HTTP receipts. Staging requires a concrete telemetry or audit key, unique JSON member names, transport mode `listen_only`, explicit `privacy.scrubbed=true`, time trust and a SHA-256 field. The cross-rule validator checks digest format only. The egress guard rejects named private fields and canonical-only subjects. It cannot anonymize arbitrary free text.
+
+Use `GuardedEvent::new` for local staging. A scrubbed observation without trusted time can be staged if it exposes no UTC in `time.ts_utc`. Both `check_egress_plaintext` and `evaluate_remote_egress` require `time.time_trusted=true` for remote use. A later session clock update cannot change this flag.
 
 The native local-lab transport caps one plaintext payload at 1,024 bytes. Its compressed batch wire frame uses this layout:
 

@@ -58,7 +58,7 @@ The replay timestamps represent local ingestion, not the sensor's measurement ti
 
 ## Optional transport path
 
-The bridge validates plaintext before creating a guarded event or compressed batch. The native transport accepts those types for its offload role. It rechecks that the caller has supplied current trusted-clock status. Native session configuration accepts only TCP loopback.
+The bridge validates plaintext before creating a guarded event or compressed batch. A [guarded event](guarded-egress.md) may still be local-only. Remote sends require trusted observation time throughout the batch. The native transport also rechecks the caller's current clock status. Native session configuration accepts only TCP loopback.
 
 The OpenTelemetry Protocol (OTLP) HTTP sink is a separate library path for standard OTLP JSON. Local HTTP tests confirm request serialization and partial-rejection handling. The custom Zenoh batch frame is not an OTLP wire format.
 

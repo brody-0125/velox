@@ -62,8 +62,8 @@ impl Adapter {
     pub fn load(canonical_yaml: &str, overlay_yaml: &str) -> Result<Self, Error> {
         let canonical = velox_canonical_validate::validate_yaml(canonical_yaml)
             .map_err(|_| Error::InvalidModel)?;
-        let overlay: Overlay =
-            serde_yaml::from_str(overlay_yaml).map_err(|_| Error::InvalidOverlay)?;
+        let overlay: Overlay = velox_canonical_validate::parse_lab_yaml(overlay_yaml)
+            .map_err(|_| Error::InvalidOverlay)?;
         Self::new(&canonical, &overlay)
     }
 
@@ -261,15 +261,32 @@ mod tests {
     }
 
     #[test]
+    fn registry_and_overlay_reject_ambiguous_configuration() {
+        let duplicate_mode = format!("transport_mode: listen_only\n{C}");
+        let duplicate_mapping = O.replace("scale: 3.6", "scale: 3.6\n    scale: 3.6");
+        let anchored = O.replace("Vehicle.Speed", "&path Vehicle.Speed");
+        assert!(matches!(
+            Adapter::load(&duplicate_mode, O),
+            Err(Error::InvalidModel)
+        ));
+        for overlay in [duplicate_mapping, anchored, format!("{O}\n---\n{O}")] {
+            assert!(matches!(
+                Adapter::load(C, &overlay),
+                Err(Error::InvalidOverlay)
+            ));
+        }
+    }
+
+    #[test]
     fn registry_and_overlay_versions_match_and_wheel_speeds_remain_unmapped() {
         let a = Adapter::load(C, O).unwrap();
-        let mut old: Value = serde_yaml::from_str(C).unwrap();
+        let mut old = velox_canonical_validate::validate_yaml(C).unwrap();
         old["signal_registry_version"] = serde_json::json!("1.0");
         old["signals"]
             .as_array_mut()
             .unwrap()
             .retain(|signal| signal["signal_id"].as_u64().unwrap() <= 105);
-        let old_c = serde_yaml::to_string(&old).unwrap();
+        let old_c = serde_json::to_string(&old).unwrap();
         let old_o = O.replace(
             "signal_registry_version: \"1.1\"",
             "signal_registry_version: \"1.0\"",

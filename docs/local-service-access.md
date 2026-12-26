@@ -23,9 +23,10 @@ the role before revealing whether an interface is registered. Discovering a
 registered interface returns its typed interface and provider role, not a
 provider ID or address.
 
-The gate selects the publish interface from the guarded event's priority:
-normal telemetry maps to Telemetry and critical audit maps to Audit. It
-checks authorization and registration before submitting to the queue. A
+The gate selects the publish interface from the guarded event's priority.
+Normal telemetry requires a `telemetry` subject and critical audit requires
+an `audit` subject. See the [subject rules](guarded-egress.md). The gate
+checks both namespace and authorization before exposing registration state. A
 denied request does not touch queue state or the transport clock. Publish
 success means admission to that local queue, not an adapter or recipient
 acknowledgement.

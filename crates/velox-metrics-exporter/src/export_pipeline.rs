@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use velox_bridge::{
     CompressedBatch, CompressionError, DispatchAction, EgressError, EventPriority, GuardedBatch,
-    GuardedEvent, GuardedTelemetryDispatcher, ZstdDictBatchCompressor,
+    GuardedEvent, GuardedTelemetryDispatcher, ZstdDictBatchCompressor, LOCAL_TIME_SUBJECT,
 };
 #[derive(Debug)]
 pub enum PipelineError {
@@ -115,7 +115,7 @@ impl OtlpExportPipeline {
         let (event, key) = if !sample.time_trusted {
             // OTLP timestamps must be Unix epoch. Preserve only boot-relative evidence locally.
             let value = json!({"name":span_name,"signal":canon_signal,"boot_time_ns":boot_time_ns,"reason":reason.unwrap_or("UNTRUSTED_TIME")});
-            (envelope(value, false)?, "telemetry/local-time".to_string())
+            (envelope(value, false)?, LOCAL_TIME_SUBJECT.to_string())
         } else {
             let span = otlp_json::build_otlp_span(
                 &sample.ctx,

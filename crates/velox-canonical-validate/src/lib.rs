@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
+mod yaml;
+pub use yaml::{parse_lab_yaml, read_lab_yaml, MAX_YAML_BYTES};
+
 const FORBIDDEN: &[&str] = &[
     "platform",
     "platforms",
@@ -207,11 +210,7 @@ pub fn validate_canonical_model(doc: &Value) -> Result<(), Vec<CanonicalError>> 
 
 /// Parse YAML into the same canonical validation path used by JSON inputs.
 pub fn validate_yaml(input: &str) -> Result<Value, Vec<CanonicalError>> {
-    let doc: Value = serde_yaml::from_str(input).map_err(|err| {
-        vec![CanonicalError::InvalidYaml {
-            reason: err.to_string(),
-        }]
-    })?;
+    let doc: Value = parse_lab_yaml(input).map_err(|err| vec![err])?;
     validate_canonical_model(&doc)?;
     Ok(doc)
 }
@@ -249,8 +248,20 @@ mod tests {
     }
     #[test]
     fn yaml_uses_same_contract() {
-        let yaml = serde_yaml::to_string(&model()).unwrap();
-        assert_eq!(validate_yaml(&yaml).unwrap(), model());
+        let yaml = r#"
+canonical_model_version: "1"
+transport_mode: listen_only
+signals:
+  - canon_signal: vehicle_speed
+    unit: m/s
+    value_type: float64
+    valid_range: [0, 100]
+    default_ttl_ms: 100
+    sentinel_policy: reject_to_invalid
+    obs_tier_floor: DECLARED_ONLY
+    certification_basis: synthetic fixture
+"#;
+        assert_eq!(validate_yaml(yaml).unwrap(), model());
         assert!(validate_yaml("transport_mode: [").is_err());
         assert!(validate_yaml("transport_mode: write").is_err());
     }

@@ -6,7 +6,7 @@ use velox_bridge::{CompressedBatch, EventPriority, GuardedEvent, TelemetrySink};
 
 pub const MAX_PLAIN: usize = 1024;
 pub const MAX_WIRE_BATCH: usize = 32768;
-pub const BATCH_SUBJECT: &str = "telemetry/velox/batch/v1";
+pub use velox_bridge::BATCH_SUBJECT;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     LocalEdge,
@@ -200,8 +200,8 @@ impl Session {
     }
     fn send_guarded(&mut self, event: &GuardedEvent) -> Result<(), Error> {
         self.remote_allowed()?;
-        if event.key() == BATCH_SUBJECT {
-            return Err(Error::Blocked);
+        if !event.time_trusted() {
+            return Err(Error::UntrustedTime);
         }
         if event.payload().len() > MAX_PLAIN {
             return Err(Error::Size);
@@ -211,6 +211,9 @@ impl Session {
     /// Native publication success is local library acceptance, not a sink ACK.
     pub fn publish_batch(&mut self, batch: &CompressedBatch) -> Result<(), Error> {
         self.remote_allowed()?;
+        if !batch.time_trusted() {
+            return Err(Error::UntrustedTime);
+        }
         let n = u32::try_from(batch.original_len()).map_err(|_| Error::Size)?;
         let len = 76usize
             .checked_add(batch.payload().len())

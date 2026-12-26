@@ -5,10 +5,10 @@ use std::{
     io,
     net::{Ipv4Addr, SocketAddrV4, UdpSocket},
 };
+use velox_egress_guard::MAX_KEY_BYTES;
 
 const MAGIC: &[u8; 4] = b"VLT1";
 const HEADER: usize = 23;
-const MAX_KEY: usize = 256;
 pub const MAX_DATAGRAM: usize = 1200;
 const MAX_QUEUE: usize = 1024;
 
@@ -36,9 +36,7 @@ pub struct TransportEvent {
 
 impl TransportEvent {
     pub fn new(event: GuardedEvent, trace_id: TraceId) -> Result<Self, InvalidPacket> {
-        if event.key().len() > MAX_KEY
-            || HEADER + event.key().len() + event.payload().len() > MAX_DATAGRAM
-        {
+        if HEADER + event.key().len() + event.payload().len() > MAX_DATAGRAM {
             return Err(InvalidPacket);
         }
         Ok(Self { event, trace_id })
@@ -83,7 +81,7 @@ impl TransportEvent {
         let trace_id = TraceId::new(wire[5..21].try_into().map_err(|_| InvalidPacket)?)
             .ok_or(InvalidPacket)?;
         let n = usize::from(u16::from_be_bytes([wire[21], wire[22]]));
-        if !(1..=MAX_KEY).contains(&n) || HEADER + n >= wire.len() {
+        if !(1..=MAX_KEY_BYTES).contains(&n) || HEADER + n >= wire.len() {
             return Err(InvalidPacket);
         }
         let key = std::str::from_utf8(&wire[HEADER..HEADER + n]).map_err(|_| InvalidPacket)?;
