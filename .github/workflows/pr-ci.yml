@@ -137,3 +137,30 @@ jobs:
           export ZENOH_PICO_INCLUDE_DIR="$RUNNER_TEMP/zenoh/install/include"
           export ZENOH_PICO_LIB_DIR="$RUNNER_TEMP/zenoh/install/lib"
           cargo test --locked --offline -p velox-zenoh-sys --features ffi -- --test-threads=1
+
+  offline-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build pinned AOT lab image from the event commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git -c core.autocrlf=false archive --format=tar "$GITHUB_SHA" |
+            docker build --platform linux/amd64 --build-arg VELOX_REVISION="$GITHUB_SHA" -t "velox-lab:$GITHUB_SHA" -
+      - name: Inspect actual binaries and installed packages, replay offline and sign lab evidence
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/image-outputs"
+          python3 scripts/image_evidence.py capture --image "velox-lab:$GITHUB_SHA" \
+            --revision "$GITHUB_SHA" --directory "$RUNNER_TEMP/image-outputs/evidence" |
+            tee "$RUNNER_TEMP/image-outputs/verification.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: offline-image-evidence
+          path: ${{ runner.temp }}/image-outputs
+          if-no-files-found: error
+          retention-days: 14
