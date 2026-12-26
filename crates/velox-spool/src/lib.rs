@@ -287,6 +287,22 @@ impl PersistentTelemetryQueue {
     pub fn append_security_audit(&mut self, record: &Value) -> io::Result<()> {
         self.append_record(SpoolClass::SecurityAudit, record, Some(true))
     }
+    /// Privileged admission requires persistent audit storage. A volatile
+    /// fallback cannot authorize it, even when ordinary spooling may continue.
+    pub fn append_persistent_audit(&mut self, record: &Value) -> io::Result<()> {
+        self.check_distinct()?;
+        if self.fallback_active {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let data = encode_lines(std::slice::from_ref(record), self.policy.max_file_bytes)?;
+        self.write_with_rotation(
+            &self.primary_dir.clone(),
+            SpoolClass::SecurityAudit,
+            &data,
+            true,
+        )
+        .map_err(|failure| failure.error)
+    }
     pub fn append_record(
         &mut self,
         class: SpoolClass,

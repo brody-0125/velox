@@ -6,6 +6,8 @@ use velox_egress_guard::{inspect_envelope, EnvelopeFacts};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 pub mod local_access;
 pub mod local_transport;
+#[cfg(target_os = "linux")]
+pub mod peer_gate;
 pub mod zstd_batch;
 pub use zstd_batch::{CompressedBatch, CompressionError, ZstdDictBatchCompressor};
 

@@ -10,5 +10,8 @@ zstd.workspace = true
 velox-egress-guard = { path = "../velox-egress-guard" }
 velox-spool = { path = "../velox-spool" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.7", features = ["net","process","event","time"] }
+
 [lints]
 workspace = true
