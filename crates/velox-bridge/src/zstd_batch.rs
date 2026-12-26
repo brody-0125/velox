@@ -1,6 +1,6 @@
 use crate::GuardedBatch;
 use sha2::{Digest, Sha256};
-use std::io;
+use std::{io, sync::Arc};
 use zstd::bulk::{Compressor, Decompressor};
 #[derive(Debug)]
 pub enum CompressionError {
@@ -18,7 +18,7 @@ pub struct CompressedBatch {
     dict_id: u32,
     dict_sha256: String,
     original_len: usize,
-    original_sha256: [u8; 32],
+    origin: Arc<()>,
     time_trusted: bool,
     payload: Vec<u8>,
 }
@@ -28,10 +28,10 @@ impl CompressedBatch {
         self.time_trusted
     }
 
-    /// The fallback records must describe the same plaintext as the compressed request.
+    /// Only the original immutable batch or its clones can back this frame.
+    /// Independent flushes may have identical data but distinct receipts.
     pub fn matches_batch(&self, batch: &GuardedBatch) -> bool {
-        self.original_len == batch.payload().len()
-            && self.original_sha256 == <[u8; 32]>::from(Sha256::digest(batch.payload()))
+        self.original_len == batch.payload().len() && Arc::ptr_eq(&self.origin, &batch.origin)
     }
 
     pub fn dict_id(&self) -> u32 {
@@ -96,7 +96,7 @@ impl ZstdDictBatchCompressor {
             dict_id: self.dict_id,
             dict_sha256: self.dict_sha256.clone(),
             original_len: input.len(),
-            original_sha256: Sha256::digest(input).into(),
+            origin: Arc::clone(&batch.origin),
             time_trusted: batch.time_trusted(),
             payload: self
                 .compressor
@@ -136,6 +136,41 @@ mod tests {
     use super::*;
     use crate::{EventPriority, GuardedTelemetryDispatcher};
     use serde_json::json;
+    #[test]
+    fn origin_survives_cloning_but_distinguishes_repeated_observations() {
+        let dictionary = b"telemetry";
+        let hash = format!("{:x}", Sha256::digest(dictionary));
+        let mut compressor = ZstdDictBatchCompressor::new(dictionary, 8, &hash, 1, 4096).unwrap();
+        let payload = serde_json::to_vec(&json!({
+            "transport_mode": "listen_only", "privacy": {"scrubbed": true},
+            "time": {"time_trusted": true}, "checksum_sha256": "a".repeat(64)
+        }))
+        .unwrap();
+        let mut d = GuardedTelemetryDispatcher::new(4096, 500).unwrap();
+        let mut observe = |now| {
+            d.enqueue(
+                "telemetry/speed",
+                &payload,
+                EventPriority::NormalTelemetry,
+                now,
+            )
+            .unwrap();
+            d.flush().unwrap()
+        };
+        let first = observe(1);
+        let frame = compressor.compress_batch(&first).unwrap();
+        let retained = first.clone();
+        drop(first);
+        let repeated = observe(2);
+        let second_frame = compressor.compress_batch(&repeated).unwrap();
+        assert_eq!(retained.payload(), repeated.payload());
+        assert_eq!(frame.payload(), second_frame.payload());
+        assert!(frame.clone().matches_batch(&retained));
+        assert!(second_frame.matches_batch(&repeated));
+        assert!(!frame.matches_batch(&repeated));
+        assert!(!second_frame.matches_batch(&retained));
+    }
+
     #[test]
     fn dictionary_identity_and_bounded_roundtrip() {
         let dictionary=b"transport_mode listen_only privacy scrubbed telemetry signal checksum_sha256 time_trusted";

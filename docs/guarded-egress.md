@@ -62,8 +62,17 @@ The HTTP pipeline normally stores an untrusted observation via
 `LocalOnly`. A caller can also assemble an export outcome from public
 types. Before a send, the sink rechecks eligibility. For the custom
 gateway, it additionally checks that the compressed data came from the
-same serialized batch as the retained events. These checks establish
-local consistency only. They do not authenticate an event or a peer.
+same flush as the retained events. Keep the original `GuardedBatch` or a
+clone. Rebuilding it from identical observations creates a separate flush
+with its own delivery outcome.
+
+Each flush creates a private, shared marker. The immutable batch, its
+clones and its compressed frames share the marker until the last of them
+is dropped. The sink compares marker identity through
+`CompressedBatch::matches_batch`. Value equality alone cannot distinguish
+repeated observations. The marker contains no plaintext and never enters
+the wire format or spool. This check is local to the process and does not
+authenticate an event or a peer.
 
 An attempt to send a record without time trust preserves the checked
 events as `local-only` and returns a rejection. Mismatched gateway pairs
