@@ -1,11 +1,20 @@
 #![forbid(unsafe_code)]
 use serde_json::{json, Value};
-use std::{collections::HashMap, io, sync::Arc};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+pub use velox_egress_guard::{encode_envelope, BATCH_SUBJECT, LOCAL_TIME_SUBJECT};
 use velox_egress_guard::{inspect_envelope, EnvelopeFacts};
-pub use velox_egress_guard::{BATCH_SUBJECT, LOCAL_TIME_SUBJECT};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 pub mod local_access;
 pub mod local_transport;
+#[cfg(target_os = "linux")]
+pub mod peer_gate;
 pub mod zstd_batch;
 pub use zstd_batch::{CompressedBatch, CompressionError, ZstdDictBatchCompressor};
 
@@ -43,6 +52,7 @@ pub struct GuardedEvent {
     payload: Vec<u8>,
     priority: EventPriority,
     facts: EnvelopeFacts,
+    host_time_checked: bool,
 }
 impl GuardedEvent {
     pub fn new(key: &str, payload: &[u8], priority: EventPriority) -> Result<Self, EgressError> {
@@ -52,7 +62,42 @@ impl GuardedEvent {
             payload: payload.into(),
             priority,
             facts,
+            host_time_checked: false,
         })
+    }
+    /// Bind an OTLP span to fresh evidence on the originating host. An ordinary
+    /// decoded envelope cannot set this private fact, even with a valid checksum.
+    pub fn new_observed_span(
+        key: &str,
+        payload: &[u8],
+        priority: EventPriority,
+        clock: &velox_os_adapters::host_clock::ClockEvidence,
+    ) -> Result<Self, EgressError> {
+        let mut event = Self::new(key, payload, priority)?;
+        let body: Value =
+            serde_json::from_slice(payload).map_err(|_| EgressError::Serialization)?;
+        let span = &body["span"];
+        let span_times = || {
+            let start = span["startTimeUnixNano"].as_str()?.parse().ok()?;
+            let end = span["endTimeUnixNano"].as_str()?.parse().ok()?;
+            let mut fields = span["attributes"]
+                .as_array()?
+                .iter()
+                .filter(|v| v["key"] == "velox.boot_time_ns");
+            let ingest = fields.next()?["value"]["intValue"].as_str()?.parse().ok()?;
+            fields.next().is_none().then_some((start, end, ingest))
+        };
+        if !event.time_trusted()
+            || !span_times()
+                .is_some_and(|(start, end, ingest)| clock.covers_span(start, end, ingest))
+        {
+            return Err(EgressError::Blocked("UNVERIFIED_HOST_TIME".into()));
+        }
+        event.host_time_checked = true;
+        Ok(event)
+    }
+    pub fn host_time_checked(&self) -> bool {
+        self.host_time_checked
     }
     pub fn time_trusted(&self) -> bool {
         self.facts.time_trusted
@@ -77,15 +122,25 @@ impl GuardedEvent {
 }
 /// Immutable after flush. Value equality does not identify a particular flush.
 /// Use [`CompressedBatch::matches_batch`] to associate a frame with its records.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct GuardedBatch {
     // Each flush has a distinct allocation. Clones and frames share only this
     // marker, so retaining a frame cannot extend the plaintext's lifetime.
-    origin: Arc<()>,
+    origin: Arc<AtomicBool>,
     payload: Vec<u8>,
     events: Vec<GuardedEvent>,
 }
+impl PartialEq for GuardedBatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.payload == other.payload && self.events == other.events
+    }
+}
+impl Eq for GuardedBatch {}
 impl GuardedBatch {
+    /// All clones and compressed representations share this one attempt.
+    pub fn claim_delivery(&self) -> bool {
+        !self.origin.swap(true, Ordering::AcqRel)
+    }
     pub fn payload(&self) -> &[u8] {
         &self.payload
     }
@@ -140,7 +195,7 @@ impl TelemetryBatcher {
         }
         self.opened_ms = None;
         Some(GuardedBatch {
-            origin: Arc::new(()),
+            origin: Arc::new(AtomicBool::new(false)),
             payload: std::mem::take(&mut self.payload),
             events: std::mem::take(&mut self.events),
         })
@@ -206,6 +261,13 @@ impl GuardedTelemetryDispatcher {
     ) -> Result<DispatchAction, EgressError> {
         self.batcher
             .enqueue(GuardedEvent::new(key, payload, priority)?, now)
+    }
+    pub fn enqueue_guarded(
+        &mut self,
+        event: GuardedEvent,
+        now: u64,
+    ) -> Result<DispatchAction, EgressError> {
+        self.batcher.enqueue(event, now)
     }
     pub fn poll(&mut self, now: u64) -> Result<Option<GuardedBatch>, EgressError> {
         self.batcher.poll(now)
@@ -315,7 +377,7 @@ pub enum BridgeError {
 mod tests {
     use super::*;
     fn envelope() -> Vec<u8> {
-        serde_json::to_vec(&json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false,"ts_utc":null},"checksum_sha256":"a".repeat(64),"signal":"speed","value":12})).unwrap()
+        encode_envelope(&json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false,"ts_utc":null},"signal":"speed","value":12})).unwrap()
     }
     #[test]
     fn critical_immediate_does_not_drop_normal_batch() {
@@ -380,7 +442,7 @@ mod tests {
         let mut sink = FailingSink { calls: 0 };
         let mut trusted: Value = serde_json::from_slice(&envelope()).unwrap();
         trusted["time"]["time_trusted"] = json!(true);
-        let p = serde_json::to_vec(&trusted).unwrap();
+        let p = encode_envelope(&trusted).unwrap();
         assert!(matches!(
             h.forward_to_remote(&mut sink, "raw_can.1", &p, 10),
             Err(BridgeError::Egress(_))

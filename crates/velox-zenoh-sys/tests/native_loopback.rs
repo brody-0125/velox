@@ -29,7 +29,14 @@ fn receive(s: &mut Session) -> Vec<u8> {
     }
     panic!("native subscriber did not receive a payload")
 }
-const PAYLOAD:&[u8]=br#"{"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":true,"ts_utc":null},"checksum_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","value":12}"#;
+fn payload(trusted: bool, fixture: Option<&str>) -> Vec<u8> {
+    let mut value = serde_json::json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},
+        "time":{"time_trusted":trusted,"ts_utc":null},"value":12});
+    if let Some(noise) = fixture {
+        value["fixture"] = serde_json::json!(noise);
+    }
+    velox_bridge::encode_envelope(&value).unwrap()
+}
 #[test]
 fn actual_native_guarded_publish_and_reopen() {
     let addr = locator();
@@ -38,11 +45,9 @@ fn actual_native_guarded_publish_and_reopen() {
     let conf = cfg(Role::RemoteOffload, &addr, false);
     let mut p = Session::open(&conf).unwrap();
     std::thread::sleep(Duration::from_millis(150));
-    let local = std::str::from_utf8(PAYLOAD)
-        .unwrap()
-        .replace(r#""time_trusted":true"#, r#""time_trusted":false"#);
+    let local = payload(false, None);
     assert_eq!(
-        p.publish_remote("telemetry/speed", local.as_bytes()),
+        p.publish_remote("telemetry/speed", local.as_slice()),
         Err(Error::UntrustedTime)
     );
     assert_eq!(
@@ -50,24 +55,26 @@ fn actual_native_guarded_publish_and_reopen() {
         Err(Error::Blocked)
     );
     assert_eq!(
-        p.publish_remote("velox/v1/canon/speed", PAYLOAD),
+        p.publish_remote("velox/v1/canon/speed", payload(true, None).as_slice()),
         Err(Error::Blocked)
     );
     p.set_time_trusted(false);
     assert_eq!(
-        p.publish_remote("telemetry/speed", PAYLOAD),
+        p.publish_remote("telemetry/speed", payload(true, None).as_slice()),
         Err(Error::UntrustedTime)
     );
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(listener.poll_local().unwrap(), (None, 0));
     p.set_time_trusted(true);
-    p.publish_remote("telemetry/speed", PAYLOAD).unwrap();
-    assert_eq!(receive(&mut listener), PAYLOAD);
+    p.publish_remote("telemetry/speed", payload(true, None).as_slice())
+        .unwrap();
+    assert_eq!(receive(&mut listener), payload(true, None).as_slice());
     drop(p);
     let mut p = Session::open(&conf).unwrap();
     std::thread::sleep(Duration::from_millis(150));
-    p.publish_remote("telemetry/speed", PAYLOAD).unwrap();
-    assert_eq!(receive(&mut listener), PAYLOAD);
+    p.publish_remote("telemetry/speed", payload(true, None).as_slice())
+        .unwrap();
+    assert_eq!(receive(&mut listener), payload(true, None).as_slice());
     drop(p);
     drop(listener);
     // Initial failure must not masquerade as a successfully connected peer.
@@ -87,10 +94,12 @@ fn actual_native_guarded_batch_wire_metadata() {
     let dict = b"example";
     let hash = "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c";
     let mut compressor = ZstdDictBatchCompressor::new(dict, 8, hash, 1, 16384).unwrap();
-    let local = std::str::from_utf8(PAYLOAD)
-        .unwrap()
-        .replace(r#""time_trusted":true"#, r#""time_trusted":false"#);
-    for body in [PAYLOAD, local.as_bytes(), PAYLOAD] {
+    let local = payload(false, None);
+    for body in [
+        payload(true, None).as_slice(),
+        local.as_slice(),
+        payload(true, None).as_slice(),
+    ] {
         dispatcher
             .enqueue("telemetry/speed", body, EventPriority::NormalTelemetry, 0)
             .unwrap();
@@ -111,8 +120,7 @@ fn actual_native_guarded_batch_wire_metadata() {
                     [state as usize % 62] as char
             })
             .collect();
-        let mut event = PAYLOAD[..PAYLOAD.len() - 1].to_vec();
-        event.extend_from_slice(format!(",\"fixture\":\"{noise}\"}}").as_bytes());
+        let event = payload(true, Some(&noise));
         assert!(event.len() <= MAX_PLAIN);
         dispatcher
             .enqueue("telemetry/speed", &event, EventPriority::NormalTelemetry, 0)
@@ -126,6 +134,7 @@ fn actual_native_guarded_batch_wire_metadata() {
     assert_eq!(p.publish_batch(&mixed), Err(Error::UntrustedTime));
     std::thread::sleep(Duration::from_millis(150));
     p.publish_batch(&c).unwrap();
+    assert_eq!(p.publish_batch(&c.clone()), Err(Error::DuplicateDelivery));
     let wire = receive(&mut listener);
     assert!(wire.len() > 4096, "wire length {}", wire.len());
     eprintln!("native fragmented batch wire bytes: {}", wire.len());
@@ -152,11 +161,11 @@ fn native_local_role_reports_receive_overflow_without_remote_write() {
     listener.subscribe_local("velox/v1/canon/speed").unwrap();
     let mut p = Session::open(&cfg(Role::LocalEdge, &addr, false)).unwrap();
     assert_eq!(
-        p.publish_remote("telemetry/speed", PAYLOAD),
+        p.publish_remote("telemetry/speed", payload(true, None).as_slice()),
         Err(Error::WrongRole)
     );
     assert_eq!(
-        p.publish_local("telemetry/speed", PAYLOAD),
+        p.publish_local("telemetry/speed", payload(true, None).as_slice()),
         Err(Error::Blocked)
     );
     std::thread::sleep(Duration::from_millis(150));

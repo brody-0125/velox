@@ -2,6 +2,7 @@
 use super::SinkError;
 use reqwest::{header::CONTENT_TYPE, Response, StatusCode};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use velox_contracts::parse_unique_json;
 
 const MAX_RECEIPT_BYTES: usize = 64 * 1024;
@@ -10,7 +11,7 @@ fn invalid() -> SinkError {
     SinkError::Rejected("invalid_response".into())
 }
 
-pub(super) async fn check(mut response: Response) -> Result<(), SinkError> {
+pub(super) async fn check(mut response: Response) -> Result<String, SinkError> {
     if response.status() != StatusCode::OK {
         return Err(SinkError::Rejected(format!(
             "http_{}",
@@ -39,7 +40,8 @@ pub(super) async fn check(mut response: Response) -> Result<(), SinkError> {
         }
         data.extend_from_slice(&chunk);
     }
-    check_body(&data)
+    check_body(&data)?;
+    Ok(format!("{:x}", Sha256::digest(&data)))
 }
 
 fn check_body(data: &[u8]) -> Result<(), SinkError> {

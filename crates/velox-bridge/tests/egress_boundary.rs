@@ -8,11 +8,10 @@ use velox_bridge::{
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 
 fn envelope(trusted: bool) -> Vec<u8> {
-    serde_json::to_vec(&json!({
+    velox_bridge::encode_envelope(&json!({
         "transport_mode": "listen_only",
         "privacy": {"scrubbed": true},
         "time": {"time_trusted": trusted},
-        "checksum_sha256": "a".repeat(64),
         "value": 12
     }))
     .unwrap()

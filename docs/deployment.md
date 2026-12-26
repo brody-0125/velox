@@ -4,9 +4,9 @@ Use the local replay first. The deployment files describe a finite synthetic job
 
 ## Native Linux
 
-The [quick start](../README.md#quick-start) builds the replay and starts each consumer under the same local account. Each observer has a unique leased SPMR slot. The script creates separate spool directories per role and removes the shared-memory object only after observers stop.
+The [quick start](../README.md#quick-start) starts a finite replay under the same local account. The supervisor hands each observer a sealed anonymous file on standard input. Observers use private cursors and separate spool directories. The kernel releases the file on last close.
 
-If a manual process still holds a lease, cleanup fails rather than unlinking a live region. Stop the lab's own processes before invoking `velox_runtime cleanup SHM_NAME` with the exact name that the run printed.
+Manual named POSIX exercises use leases. Stop their processes before invoking `velox_runtime cleanup SHM_NAME` with the exact name used for that exercise. The sealed default needs no cleanup command.
 
 ## Container and orchestration profile
 

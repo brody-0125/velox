@@ -1,0 +1,10 @@
+# Keep executable scripts and Linux image build inputs identical on Windows.
+*.sh text eol=lf
+*.py text eol=lf
+Dockerfile text eol=lf
+Cargo.toml text eol=lf
+Cargo.lock text eol=lf
+crates/** text=auto eol=lf
+canonical_model/** text=auto eol=lf
+adapters/** text=auto eol=lf
+examples/** text=auto eol=lf

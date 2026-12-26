@@ -54,7 +54,7 @@ impl TransportEvent {
         HEADER + self.event.key().len() + self.event.payload().len()
     }
 
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let key = self.event.key().as_bytes();
         let mut wire = Vec::with_capacity(self.encoded_len());
         wire.extend_from_slice(MAGIC);
@@ -69,7 +69,7 @@ impl TransportEvent {
         wire
     }
 
-    fn decode(wire: &[u8]) -> Result<Self, InvalidPacket> {
+    pub(crate) fn decode(wire: &[u8]) -> Result<Self, InvalidPacket> {
         if !(HEADER..=MAX_DATAGRAM).contains(&wire.len()) || &wire[..4] != MAGIC {
             return Err(InvalidPacket);
         }

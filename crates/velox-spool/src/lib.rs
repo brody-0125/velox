@@ -9,8 +9,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 pub mod compressed_spool;
+mod delivery;
 mod write_budget;
 pub use compressed_spool::CompressedSpoolWriter;
+pub use delivery::{DeliveryRecord, DeliveryState, PendingDelivery};
 use write_budget::{pending_prefix, WriteBudget};
 pub use write_budget::{SpoolWriteLimits, SpoolWriteStats};
 
@@ -91,6 +93,71 @@ fn fail(e: io::Error) -> WriteFailure {
 fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
+fn ensure_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    if !dir.try_exists()? {
+        let parent = dir
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        if !parent.try_exists()? {
+            ensure_dir(parent)?;
+        }
+        if let Err(e) = builder.create(dir) {
+            if e.kind() != io::ErrorKind::AlreadyExists {
+                return Err(e);
+            }
+        }
+        sync_dir(parent)?;
+    }
+    check_directory(dir)
+}
+// Existing stores must meet the same isolation policy as new ones. Never
+// take ownership of or silently change permissions on an operator's files.
+fn check_private(meta: &fs::Metadata) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.uid() != rustix::process::geteuid().as_raw()
+            || meta.mode() & 0o077 != 0
+            || (meta.is_file() && meta.nlink() != 1)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    Ok(())
+}
+fn check_directory(dir: &Path) -> io::Result<()> {
+    let meta = dir.symlink_metadata()?;
+    if !meta.is_dir() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    check_private(&meta)
+}
+fn checked_file(path: &Path) -> io::Result<fs::Metadata> {
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    check_private(&meta)?;
+    Ok(meta)
+}
+fn private_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.write(true).create_new(true).open(path)
+}
 /// Each atomic replacement either retains the old file or installs a complete new file.
 /// A post-rename sync failure is ambiguous and never causes automatic fallback.
 fn atomic_replace(
@@ -112,14 +179,15 @@ fn atomic_replace_with(
     write_data: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
 ) -> Result<(), WriteFailure> {
     let tmp = dir.join(format!("{}{}", pending_prefix(class), stamp()));
+    let mut f = private_file(&tmp).map_err(fail)?;
     let prep = (|| {
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         write_data(&mut f, data)?;
         if durable {
             f.sync_all()?;
         }
         Ok::<_, io::Error>(())
     })();
+    drop(f);
     if let Err(e) = prep {
         let _ = fs::remove_file(&tmp);
         return Err(fail(e));
@@ -138,12 +206,14 @@ fn atomic_replace_with(
     Ok(())
 }
 fn segments(dir: &Path, class: SpoolClass) -> io::Result<Vec<PathBuf>> {
+    check_directory(dir)?;
     let prefix = format!("{}.", class.file_name());
     let mut out = Vec::new();
     for e in fs::read_dir(dir)? {
         let e = e?;
         let name = e.file_name();
-        if e.file_type()?.is_file() && name.to_string_lossy().starts_with(&prefix) {
+        if name.to_string_lossy().starts_with(&prefix) {
+            checked_file(&e.path())?;
             out.push(e.path());
         }
     }
@@ -178,17 +248,20 @@ impl PersistentTelemetryQueue {
     ) -> Self {
         let primary_dir = primary_dir.into();
         let fallback_dir = fallback_dir.into();
-        let fallback_active = fs::read_dir(&fallback_dir).ok().is_some_and(|mut t| {
-            t.any(|e| {
-                e.ok().is_some_and(|e| {
-                    SpoolClass::ALL.iter().any(|x| {
-                        e.file_name()
-                            .to_string_lossy()
-                            .starts_with(&format!("{}.", x.file_name()))
+        let fallback_active = check_directory(&fallback_dir)
+            .and_then(|_| fs::read_dir(&fallback_dir))
+            .ok()
+            .is_some_and(|mut t| {
+                t.any(|e| {
+                    e.ok().is_some_and(|e| {
+                        SpoolClass::ALL.iter().any(|x| {
+                            e.file_name()
+                                .to_string_lossy()
+                                .starts_with(&format!("{}.", x.file_name()))
+                        })
                     })
                 })
-            })
-        });
+            });
         Self {
             primary_dir,
             fallback_dir,
@@ -237,26 +310,40 @@ impl PersistentTelemetryQueue {
     pub fn append_security_audit(&mut self, record: &Value) -> io::Result<()> {
         self.append_record(SpoolClass::SecurityAudit, record, Some(true))
     }
+    /// Privileged admission requires persistent audit storage. A volatile
+    /// fallback cannot authorize it, even when ordinary spooling may continue.
+    pub fn append_persistent_audit(&mut self, record: &Value) -> io::Result<()> {
+        self.check_distinct()?;
+        if self.fallback_active {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let data = encode_lines(std::slice::from_ref(record), self.policy.max_file_bytes)?;
+        self.write_with_rotation(
+            &self.primary_dir.clone(),
+            SpoolClass::SecurityAudit,
+            &data,
+            true,
+        )
+        .map_err(|failure| failure.error)
+    }
     pub fn append_record(
         &mut self,
         class: SpoolClass,
         record: &Value,
         override_sync: Option<bool>,
     ) -> io::Result<()> {
-        if self.primary_dir == self.fallback_dir {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "primary and fallback must differ",
-            ));
-        }
-        let mut bytes = serde_json::to_vec(record)?;
-        bytes.push(b'\n');
-        if bytes.len() as u64 > self.policy.max_file_bytes {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "record exceeds segment limit",
-            ));
-        }
+        self.append_records(class, std::slice::from_ref(record), override_sync)
+    }
+
+    /// A batch occupies one segment. Never publish a prefix, even across rotation.
+    pub fn append_records(
+        &mut self,
+        class: SpoolClass,
+        records: &[Value],
+        override_sync: Option<bool>,
+    ) -> io::Result<()> {
+        self.check_distinct()?;
+        let bytes = encode_lines(records, self.policy.max_file_bytes)?;
         // An override cannot disable a critical record's durability contract.
         let durable = class.requires_immediate_fsync() || override_sync.unwrap_or(false);
         if !self.fallback_active {
@@ -278,14 +365,17 @@ impl PersistentTelemetryQueue {
         line: &[u8],
         durable: bool,
     ) -> Result<(), WriteFailure> {
-        fs::create_dir_all(dir).map_err(fail)?;
+        ensure_dir(dir).map_err(fail)?;
+        let _lock = lock_directory(dir).map_err(|error| WriteFailure {
+            error,
+            committed: false,
+            disallow_fallback: true,
+        })?;
         let paths = segments(dir, class).map_err(fail)?;
         // An immutable recovered segment is never appended to: its name is a recovery identity.
-        if let Some(active) = paths.last().filter(|p| {
-            !p.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .contains(".recovered-")
+        if let Some(active) = paths.iter().rev().find(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            !name.contains(".recovered-") && !name.contains(".frozen-")
         }) {
             let size = fs::metadata(active).map_err(fail)?.len();
             if size.saturating_add(line.len() as u64) <= self.policy.max_file_bytes {
@@ -307,14 +397,36 @@ impl PersistentTelemetryQueue {
                 "primary and fallback must differ",
             ));
         }
-        if !self.fallback_dir.exists() {
+        if !self.fallback_dir.try_exists()? {
             self.fallback_active = false;
             return Ok(0);
         }
-        fs::create_dir_all(&self.primary_dir)?;
+        ensure_dir(&self.primary_dir)?;
+        ensure_dir(&self.fallback_dir)?;
+        self.check_distinct()?;
+        let _primary = lock_directory(&self.primary_dir)?;
+        let _fallback = lock_directory(&self.fallback_dir)?;
         let mut count = 0u64;
         for class in SpoolClass::ALL {
             for src in segments(&self.fallback_dir, class)? {
+                // Freeze before copying. After a crash between copy and unlink a
+                // new fallback write must never extend the recovered source.
+                let original = src
+                    .file_name()
+                    .ok_or(io::ErrorKind::InvalidData)?
+                    .to_string_lossy();
+                let prefix = format!("{}.frozen-", class.file_name());
+                let src = if original.starts_with(&prefix) {
+                    src.clone()
+                } else {
+                    let frozen = self.fallback_dir.join(format!("{prefix}{original}"));
+                    if frozen.try_exists()? {
+                        return Err(io::ErrorKind::AlreadyExists.into());
+                    }
+                    fs::rename(&src, &frozen)?;
+                    frozen
+                };
+                sync_dir(&self.fallback_dir)?;
                 let bytes = fs::read(&src)?;
                 if bytes.len() as u64 > self.policy.max_file_bytes
                     || (!bytes.is_empty() && !bytes.ends_with(b"\n"))
@@ -329,17 +441,21 @@ impl PersistentTelemetryQueue {
                     ));
                 }
                 let digest = format!("{:x}", Sha256::digest(&bytes));
-                let source_id = src
+                let frozen_name = src
                     .file_name()
                     .ok_or(io::ErrorKind::InvalidData)?
                     .to_string_lossy();
+                let source_id = frozen_name
+                    .strip_prefix(&prefix)
+                    .ok_or(io::ErrorKind::InvalidData)?;
                 let dst = self.primary_dir.join(format!(
                     "{}.recovered-{}-{}",
                     class.file_name(),
                     source_id,
                     digest
                 ));
-                if dst.exists() {
+                if dst.try_exists()? {
+                    checked_file(&dst)?;
                     if fs::read(&dst)? != bytes {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
@@ -368,11 +484,98 @@ impl PersistentTelemetryQueue {
     pub fn segment_paths(&self, class: SpoolClass) -> io::Result<Vec<PathBuf>> {
         let mut out = Vec::new();
         for dir in [&self.primary_dir, &self.fallback_dir] {
-            if dir.exists() {
+            if dir.try_exists()? {
                 out.extend(segments(dir, class)?);
             }
         }
+        if self.primary_dir.is_dir() {
+            out.extend(
+                self.delivery_ledger(class)?
+                    .into_iter()
+                    .filter(|r| r.state == DeliveryState::Unknown)
+                    .map(|r| r.path),
+            );
+        }
         Ok(out)
+    }
+    /// Count abandoned staging bytes under the same exclusive directory lock
+    /// as writers. They cannot be promoted to deliveries or acknowledged.
+    pub fn interrupted_writes(&self, class: SpoolClass) -> io::Result<(u64, u64)> {
+        self.check_distinct()?;
+        let prefix = pending_prefix(class);
+        let (mut count, mut bytes) = (0u64, 0u64);
+        for dir in [&self.primary_dir, &self.fallback_dir] {
+            if !dir.try_exists()? {
+                continue;
+            }
+            if !dir.symlink_metadata()?.is_dir() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let _lock = lock_directory(dir)?;
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                    if !entry.file_type()?.is_file() {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    bytes = bytes
+                        .checked_add(entry.metadata()?.len())
+                        .ok_or_else(no_space)?;
+                    count = count.checked_add(1).ok_or_else(no_space)?;
+                }
+            }
+        }
+        Ok((count, bytes))
+    }
+}
+fn lock_directory(dir: &Path) -> io::Result<File> {
+    check_directory(dir)?;
+    let f = File::open(dir)?;
+    // A fork can briefly retain the open description until exec closes it.
+    // Bound contention. Never block a writer indefinitely or switch stores.
+    for _ in 0..32 {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(1))
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(io::ErrorKind::WouldBlock.into())
+}
+fn encode_lines(records: &[Value], limit: u64) -> io::Result<Vec<u8>> {
+    if records.is_empty() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut bytes = Vec::new();
+    for record in records {
+        serde_json::to_writer(&mut bytes, record)?;
+        bytes.push(b'\n');
+        if bytes.len() as u64 > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "batch exceeds segment limit",
+            ));
+        }
+    }
+    Ok(bytes)
+}
+impl PersistentTelemetryQueue {
+    fn check_distinct(&self) -> io::Result<()> {
+        for dir in [&self.primary_dir, &self.fallback_dir] {
+            if dir.is_dir() {
+                check_directory(dir)?;
+            }
+        }
+        if self.primary_dir == self.fallback_dir
+            || (self.primary_dir.is_dir()
+                && self.fallback_dir.is_dir()
+                && self.primary_dir.canonicalize()? == self.fallback_dir.canonicalize()?)
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(())
     }
 }
 #[cfg(test)]
@@ -434,7 +637,7 @@ mod tests {
         fs::remove_file(&p).unwrap();
         assert_eq!(q.try_recover_from_tmpfs().unwrap(), 1);
         // Simulate a crash after the destination is durable but before source deletion.
-        fs::write(&old, &bytes).unwrap();
+        private_file(&old).unwrap().write_all(&bytes).unwrap();
         let mut restarted = PersistentTelemetryQueue::new(&p, &f);
         assert_eq!(restarted.try_recover_from_tmpfs().unwrap(), 1);
         assert_eq!(
@@ -546,6 +749,63 @@ mod tests {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kill_mid_replacement_preserves_old_segment_and_quarantines_partial_bytes() {
+        const CHILD: &str = "VELOX_TEST_INTERRUPTED_REPLACE";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = PathBuf::from(root);
+            let mut queue =
+                PersistentTelemetryQueue::new(root.join("primary"), root.join("fallback"));
+            queue.replace = |class, dir, target, bytes, durable| {
+                atomic_replace_with(class, dir, target, bytes, durable, |file, bytes| {
+                    file.write_all(&bytes[..7])?;
+                    file.sync_all()?;
+                    private_file(&dir.join("staged"))?;
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                    Err(io::ErrorKind::TimedOut.into())
+                })
+            };
+            let _ = queue.append_records(
+                SpoolClass::SecurityAudit,
+                &[json!({"seq":1}), json!({"seq":2})],
+                None,
+            );
+            panic!("test parent did not interrupt the writer");
+        }
+        let (root, p, f) = roots();
+        let mut queue = PersistentTelemetryQueue::new(&p, &f);
+        let class = SpoolClass::SecurityAudit;
+        queue.append_security_audit(&json!({"seq":0})).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("kill_mid_replacement_preserves_old_segment")
+            .env(CHILD, &root)
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        while !p.join("staged").exists() && start.elapsed() < std::time::Duration::from_secs(8) {
+            assert!(child.try_wait().unwrap().is_none());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
+        let mut queue = PersistentTelemetryQueue::new(&p, &f);
+        assert_eq!(queue.interrupted_writes(class).unwrap(), (1, 7));
+        let paths = queue.segment_paths(class).unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(fs::read(&paths[0]).unwrap(), b"{\"seq\":0}\n");
+        assert_eq!(queue.try_recover_from_tmpfs().unwrap(), 0);
+        queue
+            .append_records(class, &[json!({"seq":1}), json!({"seq":2})], None)
+            .unwrap();
+        assert_eq!(
+            fs::read(&paths[0]).unwrap(),
+            b"{\"seq\":0}\n{\"seq\":1}\n{\"seq\":2}\n"
+        );
+        eprintln!("interrupted replacement: previous=1 staged_files=1 staged_bytes=7 committed_after_restart=3");
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn partial_disk_full_charges_attempt_and_cleans_temporary_file() {
         let (root, p, f) = roots();
@@ -568,7 +828,9 @@ mod tests {
         );
         let e = q.try_recover_from_tmpfs().unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
-        assert_eq!(q.segment_paths(SpoolClass::SecurityAudit).unwrap(), stored);
+        let frozen = q.segment_paths(SpoolClass::SecurityAudit).unwrap();
+        assert_eq!(frozen.len(), 1);
+        assert_eq!(fs::read(&frozen[0]).unwrap(), b"{\"seq\":1}\n");
         drop(q);
         let mut q = PersistentTelemetryQueue::new(&p, &f)
             .with_write_limits(limits([100; 6], 20))
@@ -582,7 +844,7 @@ mod tests {
     #[test]
     fn pending_bytes_are_counted_without_becoming_visible_records() {
         let (root, p, f) = roots();
-        fs::create_dir(&p).unwrap();
+        ensure_dir(&p).unwrap();
         fs::write(
             p.join(format!(
                 "{}leftover",

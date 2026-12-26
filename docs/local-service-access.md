@@ -1,5 +1,7 @@
 # Local service registry and access policy
 
+For requests from real Linux child processes use the [kernel-bound peer gate](software-boundaries.md#choose-the-process-boundary). The synthetic interface below exists for direct in-process tests.
+
 Use `velox_bridge::local_access::LocalServiceGate` to exercise service
 registration, discovery, and publish authorization with synthetic identities.
 The gate owns a [guarded local transport](local-transport.md) and does not

@@ -1812,9 +1812,11 @@ version = "0.1.0"
 name = "velox-bridge"
 version = "0.1.0"
 dependencies = [
+ "rustix 1.1.7",
  "serde_json",
  "sha2 0.10.9",
  "velox-egress-guard",
+ "velox-os-adapters",
  "velox-spool",
  "zstd",
 ]
@@ -1842,6 +1844,7 @@ name = "velox-egress-guard"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "sha2 0.10.9",
  "velox-contracts",
 ]
 
@@ -1857,6 +1860,7 @@ dependencies = [
  "velox-bridge",
  "velox-contracts",
  "velox-metrics-ns",
+ "velox-os-adapters",
  "velox-spool",
 ]
 
@@ -1872,6 +1876,8 @@ name = "velox-os-adapters"
 version = "0.1.0"
 dependencies = [
  "rustix 0.38.44",
+ "serde",
+ "serde_json",
  "velox-bearer-arbiter",
 ]
 
@@ -1912,6 +1918,7 @@ name = "velox-shm-ipc"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "rustix 1.1.7",
  "serde_json",
  "velox-metrics-ns",
 ]
@@ -1920,6 +1927,8 @@ dependencies = [
 name = "velox-spool"
 version = "0.1.0"
 dependencies = [
+ "rustix 1.1.7",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "zstd",
@@ -1951,6 +1960,7 @@ name = "velox-zenoh-sys"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "serde_json",
  "sha2 0.10.9",
  "velox-bridge",
  "zstd",

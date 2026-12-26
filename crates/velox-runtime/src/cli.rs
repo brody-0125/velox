@@ -10,6 +10,7 @@ use std::{
 use velox_metrics_exporter::{AdaptiveEdgeSampler, SampleDecision, SpanSampleInput};
 use velox_metrics_ns::LatencyHistogramNs;
 use velox_os_adapters::VehicleOsAdapter;
+use velox_shm_ipc::sealed::ObserverInput;
 use velox_shm_ipc::{ConsumerSlot, PosixSpmrMapping, RingError};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 
@@ -20,9 +21,27 @@ pub fn collector(args: &[String]) -> io::Result<()> {
         ));
     }
     let cap = args[1].parse::<usize>().map_err(io_error)?;
-    let catalog = Catalog::load(Path::new(&args[2]))?;
-    let bytes = read_limited(Path::new(&args[3]), MAX_REPLAY)?;
-    let nonce = args[4].parse::<u64>().map_err(io_error)?;
+    let frames = replay_frames(&args[2], &args[3], &args[4], 1_000_000)?;
+    let mut mapping = PosixSpmrMapping::create(&args[0], cap).map_err(io_error)?;
+    for &frame in &frames {
+        mapping.push_frame(frame).map_err(io_error)?;
+    }
+    println!(
+        "{}",
+        json!({"published":frames.len(),"mode":"offline_replay","time_trusted":false,"transport_mode":"listen_only","ipc":"posix_ring"})
+    );
+    Ok(())
+}
+
+fn replay_frames(
+    yaml: &str,
+    path: &str,
+    nonce: &str,
+    limit: usize,
+) -> io::Result<Vec<TracedCanonicalFrame>> {
+    let catalog = Catalog::load(Path::new(yaml))?;
+    let bytes = read_limited(Path::new(path), MAX_REPLAY)?;
+    let nonce = nonce.parse::<u64>().map_err(io_error)?;
     if nonce == 0 {
         return Err(io_error("zero boot nonce"));
     }
@@ -31,7 +50,7 @@ pub fn collector(args: &[String]) -> io::Result<()> {
     for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let r: ReplayRecord = serde_json::from_slice(line)?;
         let (v, q) = catalog.normalize(r.signal_id, r.value, r.quality)?;
-        if records.len() >= 1_000_000 {
+        if records.len() >= limit {
             return Err(io_error("record count exceeds limit"));
         }
         records.push((r.signal_id, v, q));
@@ -39,20 +58,17 @@ pub fn collector(args: &[String]) -> io::Result<()> {
     if records.is_empty() {
         return Err(io_error("empty replay"));
     }
-    let mut mapping = PosixSpmrMapping::create(&args[0], cap).map_err(io_error)?;
-    for (i, (id, value, quality)) in records.iter().copied().enumerate() {
+    let mut frames = Vec::with_capacity(records.len());
+    for (i, (id, value, quality)) in records.into_iter().enumerate() {
         let now = VehicleOsAdapter::read_boottime_ns().map_err(io_error)?;
         let frame =
             TracedCanonicalFrame::new_root(nonce, (i + 1) as u64, now, id, value, quality, false)
                 .map_err(io_error)?;
-        mapping.push_frame(frame).map_err(io_error)?;
+        frames.push(frame);
     }
-    println!(
-        "{}",
-        json!({"published":records.len(),"mode":"offline_replay","time_trusted":false,"transport_mode":"listen_only"})
-    );
-    Ok(())
+    Ok(frames)
 }
+mod sealed_lab;
 fn positive_count(v: &str) -> io::Result<usize> {
     let n = v.parse::<usize>().map_err(io_error)?;
     if n == 0 || n > 1_000_000 {
@@ -68,7 +84,7 @@ fn report_service_state(role: &str, state: ServiceState) {
     );
 }
 
-fn attach_observer(name: &str, slot: ConsumerSlot, role: &str) -> io::Result<PosixSpmrMapping> {
+fn attach_observer(name: &str, slot: ConsumerSlot, role: &str) -> io::Result<ObserverInput> {
     let started = Instant::now();
     let seed = role
         .bytes()
@@ -77,7 +93,7 @@ fn attach_observer(name: &str, slot: ConsumerSlot, role: &str) -> io::Result<Pos
         });
     let mut budget = RecoveryBudget::startup(seed);
     loop {
-        match PosixSpmrMapping::open_consumer(name, slot) {
+        match ObserverInput::open(name, slot) {
             Ok(mapping) => return Ok(mapping),
             // Only wait for a producer that has not created its object yet.
             // Invalid layouts, permission errors and duplicate leases fail immediately.
@@ -124,6 +140,9 @@ fn run_inner(args: &[String]) -> io::Result<()> {
         .first()
         .map(String::as_str)
         .ok_or_else(|| io_error("expected sentinel|spool|metrics|diag|cleanup"))?;
+    if role == "sealed" {
+        return sealed_lab::run(&args[1..]);
+    }
     if role == "cleanup" {
         if args.len() != 2 {
             return Err(io_error("usage: velox_runtime cleanup SHM"));

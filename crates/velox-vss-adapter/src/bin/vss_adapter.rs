@@ -9,7 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     use velox_canonical_validate::read_lab_yaml;
     use velox_os_adapters::VehicleOsAdapter;
-    use velox_shm_ipc::{ConsumerSlot, PosixSpmrMapping};
+    use velox_shm_ipc::{sealed::ObserverInput, ConsumerSlot};
     use velox_vss_adapter::Adapter;
 
     let a: Vec<_> = env::args().collect();
@@ -30,8 +30,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let adapter = Adapter::load(&read_lab_yaml(&a[2])?, &read_lab_yaml(&a[3])?)
         .map_err(|e| format!("{e:?}"))?;
-    let mut ring = PosixSpmrMapping::open_consumer(&a[1], ConsumerSlot::VssAdapter)
-        .map_err(|e| format!("{e:?}"))?;
+    let mut ring =
+        ObserverInput::open(&a[1], ConsumerSlot::VssAdapter).map_err(|e| format!("{e:?}"))?;
     let frames = a[4].parse::<usize>()?;
     let idle = Duration::from_millis(a[5].parse::<u64>()?);
     if idle.is_zero() || idle > Duration::from_secs(60) {

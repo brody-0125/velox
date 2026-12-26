@@ -1,6 +1,12 @@
 use crate::GuardedBatch;
 use sha2::{Digest, Sha256};
-use std::{io, sync::Arc};
+use std::{
+    io,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 use zstd::bulk::{Compressor, Decompressor};
 #[derive(Debug)]
 pub enum CompressionError {
@@ -13,16 +19,30 @@ pub enum CompressionError {
     DictionaryMismatch,
     LengthMismatch,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct CompressedBatch {
     dict_id: u32,
     dict_sha256: String,
     original_len: usize,
-    origin: Arc<()>,
+    origin: Arc<AtomicBool>,
     time_trusted: bool,
     payload: Vec<u8>,
 }
+impl PartialEq for CompressedBatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.dict_id == other.dict_id
+            && self.dict_sha256 == other.dict_sha256
+            && self.original_len == other.original_len
+            && self.time_trusted == other.time_trusted
+            && self.payload == other.payload
+    }
+}
+impl Eq for CompressedBatch {}
 impl CompressedBatch {
+    /// A native submission and its HTTP equivalent share the flush's attempt.
+    pub fn claim_delivery(&self) -> bool {
+        !self.origin.swap(true, Ordering::AcqRel)
+    }
     /// In-process provenance only. These facts are not added to the wire header.
     pub fn time_trusted(&self) -> bool {
         self.time_trusted
@@ -141,9 +161,9 @@ mod tests {
         let dictionary = b"telemetry";
         let hash = format!("{:x}", Sha256::digest(dictionary));
         let mut compressor = ZstdDictBatchCompressor::new(dictionary, 8, &hash, 1, 4096).unwrap();
-        let payload = serde_json::to_vec(&json!({
+        let payload = crate::encode_envelope(&json!({
             "transport_mode": "listen_only", "privacy": {"scrubbed": true},
-            "time": {"time_trusted": true}, "checksum_sha256": "a".repeat(64)
+            "time": {"time_trusted": true}
         }))
         .unwrap();
         let mut d = GuardedTelemetryDispatcher::new(4096, 500).unwrap();
@@ -169,6 +189,11 @@ mod tests {
         assert!(second_frame.matches_batch(&repeated));
         assert!(!frame.matches_batch(&repeated));
         assert!(!second_frame.matches_batch(&retained));
+        assert!(frame.claim_delivery());
+        assert!(!retained.claim_delivery());
+        assert!(!frame.clone().claim_delivery());
+        assert!(repeated.claim_delivery());
+        assert!(!second_frame.claim_delivery());
     }
 
     #[test]
@@ -177,7 +202,7 @@ mod tests {
         let hash = format!("{:x}", Sha256::digest(dictionary));
         let mut c = ZstdDictBatchCompressor::new(dictionary, 8, &hash, 1, 16384).unwrap();
         let mut d = GuardedTelemetryDispatcher::new(16384, 500).unwrap();
-        let p=serde_json::to_vec(&json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false},"checksum_sha256":"a".repeat(64)})).unwrap();
+        let p=crate::encode_envelope(&json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},"time":{"time_trusted":false}})).unwrap();
         d.enqueue("telemetry/speed", &p, EventPriority::NormalTelemetry, 0)
             .unwrap();
         let b = d.flush().unwrap();

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod clock;
+pub mod host_clock;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -35,6 +36,7 @@ pub struct TimeSnapshot {
 pub struct OsAdapterPaths {
     pub kl30_voltage_uv_path: PathBuf,
     pub suspend_success_path: PathBuf,
+    /// Legacy diagnostic setting. A file can never grant clock trust.
     pub timesync_marker_path: PathBuf,
     pub thermal_temp_mc_path: PathBuf,
     pub wifi_operstate_path: PathBuf,
@@ -173,17 +175,25 @@ impl VehicleOsAdapter {
         }
     }
     pub fn sample_time(&mut self) -> Result<TimeSnapshot, OsError> {
+        self.sample_with_evidence().map(|(snapshot, _)| snapshot)
+    }
+    pub fn sample_with_evidence(
+        &mut self,
+    ) -> Result<(TimeSnapshot, Option<host_clock::ClockEvidence>), OsError> {
+        let evidence = host_clock::measure();
         let boot_ms = Self::read_boottime_ms()?;
         let utc = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()
             .map(|d| d.as_secs());
-        Ok(self.classify_time(
+        let trusted = evidence.as_ref().is_some_and(|e| e.trusted_now());
+        let snapshot = self.classify_time(
             boot_ms,
             utc,
-            self.paths.timesync_marker_path.is_file(),
+            trusted,
             read_num(&self.paths.suspend_success_path),
-        ))
+        );
+        Ok((snapshot, evidence))
     }
     /// Caller must provide a trusted sync observation; a marker alone is not a proof of clock accuracy.
     pub fn classify_time(
@@ -199,7 +209,7 @@ impl VehicleOsAdapter {
         }
         let trust = if !utc.is_some_and(|v| v >= MIN_VALID_UTC_SECS) {
             TimeTrustState::Untrusted
-        } else if sync_observed {
+        } else if sync_observed && !resumed {
             TimeTrustState::Trusted
         } else {
             TimeTrustState::RtcOnly

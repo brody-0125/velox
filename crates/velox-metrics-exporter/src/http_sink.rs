@@ -32,13 +32,40 @@ pub struct ResilientOtlpHttpSink {
     client: Client,
     endpoint: Url,
     wire: WireFormat,
+    off_host: bool,
 }
 impl ResilientOtlpHttpSink {
     pub fn new(endpoint: &str, timeout_ms: u64, wire: WireFormat) -> Result<Self, SinkError> {
+        Self::build(endpoint, timeout_ms, wire, None)
+    }
+    /// Explicit CA and client identity. The client key comes from the caller's
+    /// trust store. It is never copied into the delivery record.
+    pub fn new_mutual_tls(
+        endpoint: &str,
+        timeout_ms: u64,
+        wire: WireFormat,
+        ca_pem: &[u8],
+        identity_pem: &[u8],
+    ) -> Result<Self, SinkError> {
+        if ca_pem.len() > 1024 * 1024 || identity_pem.len() > 1024 * 1024 {
+            return Err(SinkError::InvalidEndpoint);
+        }
+        let ca = reqwest::Certificate::from_pem(ca_pem).map_err(|_| SinkError::InvalidEndpoint)?;
+        let identity =
+            reqwest::Identity::from_pem(identity_pem).map_err(|_| SinkError::InvalidEndpoint)?;
+        Self::build(endpoint, timeout_ms, wire, Some((ca, identity)))
+    }
+    fn build(
+        endpoint: &str,
+        timeout_ms: u64,
+        wire: WireFormat,
+        credentials: Option<(reqwest::Certificate, reqwest::Identity)>,
+    ) -> Result<Self, SinkError> {
         let u = Url::parse(endpoint).map_err(|_| SinkError::InvalidEndpoint)?;
         let local = matches!(u.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
         if timeout_ms == 0
-            || !(u.scheme() == "https" || u.scheme() == "http" && local)
+            || (!local && credentials.is_none())
+            || !(u.scheme() == "https" || u.scheme() == "http" && local && credentials.is_none())
             || !u.username().is_empty()
             || u.password().is_some()
             || u.query().is_some()
@@ -50,8 +77,27 @@ impl ResilientOtlpHttpSink {
         if wire == WireFormat::OtlpJson && u.path() != "/v1/traces" {
             return Err(SinkError::InvalidEndpoint);
         }
-        let client = Client::builder()
+        let mut builder = Client::builder();
+        if u.host_str() == Some("localhost") {
+            let port = u
+                .port_or_known_default()
+                .ok_or(SinkError::InvalidEndpoint)?;
+            builder = builder.resolve(
+                "localhost",
+                std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            );
+        }
+        if let Some((ca, identity)) = credentials {
+            builder = builder
+                .https_only(true)
+                .tls_built_in_root_certs(false)
+                .add_root_certificate(ca)
+                .identity(identity);
+        }
+        let client = builder
             .timeout(Duration::from_millis(timeout_ms))
+            .no_proxy()
+            .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(SinkError::Client)?;
@@ -59,12 +105,23 @@ impl ResilientOtlpHttpSink {
             client,
             endpoint: u,
             wire,
+            off_host: !local,
         })
     }
     pub async fn send(
         &self,
         outcome: ExportOutcome,
         spool: &mut PersistentTelemetryQueue,
+    ) -> Result<SinkReceipt, SinkError> {
+        self.send_with_time(outcome, spool, None).await
+    }
+    /// For off-host HTTP, refresh host time outside the async executor and
+    /// provide it here. This cannot upgrade a previous synthetic observation.
+    pub async fn send_with_time(
+        &self,
+        outcome: ExportOutcome,
+        spool: &mut PersistentTelemetryQueue,
+        current: Option<&velox_os_adapters::host_clock::ClockEvidence>,
     ) -> Result<SinkReceipt, SinkError> {
         let (events, gateway, urgent) = match &outcome {
             ExportOutcome::Dropped | ExportOutcome::Buffered => return Ok(SinkReceipt::NoSend),
@@ -84,6 +141,11 @@ impl ResilientOtlpHttpSink {
         if events.iter().any(|e| !e.time_trusted()) {
             persist(spool, events, urgent, "local-only")?;
             return Err(SinkError::Rejected("untrusted_time".into()));
+        }
+        let clock_ok = || !self.off_host || current.is_some_and(|c| c.trusted_now());
+        if self.off_host && (!clock_ok() || events.iter().any(|e| !e.host_time_checked())) {
+            persist(spool, events, urgent, "not-sent")?;
+            return Err(SinkError::Rejected("unverified_host_time".into()));
         }
         // Retain the checked envelopes until an endpoint acceptance is observed.
         let request = self.client.post(self.endpoint.clone()).header(
@@ -114,15 +176,74 @@ impl ResilientOtlpHttpSink {
                 request.json(&resource_spans(spans))
             }
         };
-        let result = match request.send().await {
-            Ok(response) => receipt::check(response).await,
-            Err(error) => Err(SinkError::Client(error)),
-        };
-        if result.is_err() {
-            persist(spool, events, urgent, "delivery-unknown")?;
+        let mut request = request.build().map_err(SinkError::Client)?;
+        let wire = request
+            .body()
+            .and_then(reqwest::Body::as_bytes)
+            .ok_or_else(|| SinkError::Rejected("missing_wire_body".into()))?;
+        let records = records(events)?;
+        if let ExportOutcome::SendBatchCompressed { batch, .. } = &outcome {
+            if !batch.claim_delivery() {
+                return Err(SinkError::Rejected("duplicate_delivery".into()));
+            }
         }
-        result.map(|()| SinkReceipt::AcceptedByHttpEndpoint)
+        let pending = spool
+            .stage_http(
+                class(urgent),
+                &records,
+                self.endpoint.as_str().as_bytes(),
+                wire,
+            )
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    SinkError::Rejected("duplicate_delivery".into())
+                } else {
+                    SinkError::Spool(e)
+                }
+            })?;
+        let Some(pending) = pending else {
+            return Ok(SinkReceipt::LocallyPersisted);
+        };
+        request.headers_mut().insert(
+            "Idempotency-Key",
+            pending
+                .id()
+                .parse()
+                .map_err(|_| SinkError::Rejected("invalid_delivery_id".into()))?,
+        );
+        // Staging and fsync may have outlived the measurement. Leave the
+        // attempt in the journal if fresh authorization is no longer possible.
+        if !clock_ok() {
+            return Err(SinkError::Rejected("expired_host_time".into()));
+        }
+        let response = self
+            .client
+            .execute(request)
+            .await
+            .map_err(SinkError::Client)?;
+        let response_sha256 = receipt::check(response).await?;
+        spool
+            .acknowledge_http(pending, response_sha256)
+            .map_err(SinkError::Spool)?;
+        Ok(SinkReceipt::AcceptedByHttpEndpoint)
     }
+}
+fn class(urgent: bool) -> SpoolClass {
+    if urgent {
+        SpoolClass::SecurityAudit
+    } else {
+        SpoolClass::MediumWindow
+    }
+}
+fn records(events: &[GuardedEvent]) -> Result<Vec<Value>, SinkError> {
+    events
+        .iter()
+        .map(|e| {
+            let decoded: Value =
+                serde_json::from_slice(e.payload()).map_err(SinkError::Serialize)?;
+            Ok(json!({"key":e.key(),"event":decoded}))
+        })
+        .collect()
 }
 fn persist(
     queue: &mut PersistentTelemetryQueue,
@@ -130,21 +251,13 @@ fn persist(
     urgent: bool,
     delivery: &str,
 ) -> Result<(), SinkError> {
-    for e in events {
-        let decoded: Value = serde_json::from_slice(e.payload()).map_err(SinkError::Serialize)?;
-        queue
-            .append_record(
-                if urgent {
-                    SpoolClass::SecurityAudit
-                } else {
-                    SpoolClass::MediumWindow
-                },
-                &json!({"key":e.key(),"event":decoded,"delivery":delivery}),
-                Some(true),
-            )
-            .map_err(SinkError::Spool)?;
+    let mut items = records(events)?;
+    for item in &mut items {
+        item["delivery"] = json!(delivery);
     }
-    Ok(())
+    queue
+        .append_records(class(urgent), &items, Some(true))
+        .map_err(SinkError::Spool)
 }
 #[cfg(test)]
 mod tests {
@@ -157,11 +270,16 @@ mod tests {
     };
     use velox_metrics_ns::OtelTraceContext;
     fn outcome() -> ExportOutcome {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        observed(SEQ.fetch_add(1, Ordering::Relaxed))
+    }
+    fn observed(seq: u64) -> ExportOutcome {
         let dict = b"traceId resourceSpans telemetry";
         let hash = format!("{:x}", Sha256::digest(dict));
         let mut p = OtlpExportPipeline::new(10000, 16384, 500, dict, 7, &hash, 1).unwrap();
         let i = SpanSampleInput {
-            ctx: OtelTraceContext::root(1, 1, 1).unwrap(),
+            ctx: OtelTraceContext::root(1, seq, 1).unwrap(),
             is_error: true,
             is_quarantined: false,
             is_anti_rollback_err: false,
@@ -235,9 +353,12 @@ mod tests {
         (url, t)
     }
     fn root() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static DIR: AtomicU64 = AtomicU64::new(1);
         std::env::temp_dir().join(format!(
-            "velox-otlp-{}-{}",
+            "velox-otlp-{}-{}-{}",
             std::process::id(),
+            DIR.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -397,9 +518,24 @@ mod tests {
             2
         );
         assert!(!raw.to_ascii_lowercase().contains("content-encoding: zstd"));
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn rejects_nonlocal_cleartext() {
+        assert!(ResilientOtlpHttpSink::new(
+            "https://example.com/v1/traces",
+            10,
+            WireFormat::OtlpJson
+        )
+        .is_err());
+        assert!(ResilientOtlpHttpSink::new_mutual_tls(
+            "https://example.com/v1/traces",
+            10,
+            WireFormat::OtlpJson,
+            b"invalid",
+            b"invalid"
+        )
+        .is_err());
         assert!(ResilientOtlpHttpSink::new(
             "http://example.com/v1/traces",
             10,

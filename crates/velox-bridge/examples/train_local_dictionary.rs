@@ -13,20 +13,35 @@ fn next(x: &mut u64) -> u64 {
 }
 fn samples(seed: u64, count: usize) -> Vec<GuardedBatch> {
     let mut x = seed;
-    (0..count).map(|i|{
-        let mut d=GuardedTelemetryDispatcher::new(16384,500).unwrap();
-        for j in 0..24{
-            let signal=["vehicle_speed_mps","steering_angle_rad","battery_pack_voltage_v","battery_cell_temp_max_c"][(next(&mut x)%4)as usize];
-            let body=json!({"canon_signal":signal,"value":(next(&mut x)%20000)as f64/100.0,
+    (0..count)
+        .map(|i| {
+            let mut d = GuardedTelemetryDispatcher::new(16384, 500).unwrap();
+            for j in 0..24 {
+                let signal = [
+                    "vehicle_speed_mps",
+                    "steering_angle_rad",
+                    "battery_pack_voltage_v",
+                    "battery_cell_temp_max_c",
+                ][(next(&mut x) % 4) as usize];
+                let body = json!({"canon_signal":signal,"value":(next(&mut x)%20000)as f64/100.0,
                  "sequence":i*24+j,"quality":"OK","ingest_boot_ns":next(&mut x)%1000000000});
-            let payload=serde_json::to_vec(&body).unwrap();
-            let event=json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},
-                "time":{"time_trusted":false,"ts_utc":null},"checksum_sha256":format!("{:x}",Sha256::digest(payload)),
+                let event = json!({"transport_mode":"listen_only","privacy":{"scrubbed":true},
+                "time":{"time_trusted":false,"ts_utc":null},
                 "observation":body});
-            d.enqueue("telemetry/fixture",&serde_json::to_vec(&event).unwrap(),EventPriority::NormalTelemetry,0).unwrap();
-        }
-        let b=d.flush().unwrap();assert_eq!(b.count(),24);assert!((4096..=16384).contains(&b.payload().len()));b
-    }).collect()
+                d.enqueue(
+                    "telemetry/fixture",
+                    &velox_bridge::encode_envelope(&event).unwrap(),
+                    EventPriority::NormalTelemetry,
+                    0,
+                )
+                .unwrap();
+            }
+            let b = d.flush().unwrap();
+            assert_eq!(b.count(), 24);
+            assert!((4096..=16384).contains(&b.payload().len()));
+            b
+        })
+        .collect()
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(
