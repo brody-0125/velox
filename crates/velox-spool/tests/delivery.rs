@@ -73,6 +73,7 @@ fn lost_receipt_cannot_clear_the_unknown_batch_or_allow_a_second_send() {
     let mut q = lab.queue();
     let pending = q
         .stage_http(MediumWindow, &events(), b"endpoint", b"wire")
+        .unwrap()
         .unwrap();
     let record = q.delivery_ledger(MediumWindow).unwrap().pop().unwrap();
     let size = fs::metadata(&record.path).unwrap().len();
@@ -84,7 +85,9 @@ fn lost_receipt_cannot_clear_the_unknown_batch_or_allow_a_second_send() {
         })
         .unwrap();
     assert_eq!(
-        q.acknowledge_http(pending).unwrap_err().kind(),
+        q.acknowledge_http(pending, "1".repeat(64))
+            .unwrap_err()
+            .kind(),
         io::ErrorKind::StorageFull
     );
     let mut restarted = lab.queue();
@@ -167,7 +170,8 @@ fn private_tmpfs_enospc() {
     let original = fs::read(&committed).unwrap();
     // Never attempt a host disk fill. This fixed ~80 KiB transaction cannot fit
     // on the private mount, even when it has no other writers.
-    let err = q
+    let mut attempt = Queue::new(&primary, lab.0.join("unsent"));
+    let staged = attempt
         .stage_http(
             MediumWindow,
             &[
@@ -177,9 +181,17 @@ fn private_tmpfs_enospc() {
             b"url",
             b"data",
         )
-        .err()
         .unwrap();
-    assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+    assert!(staged.is_none());
+    let saved = attempt.segment_paths(MediumWindow).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        fs::read_to_string(&saved[0])
+            .unwrap()
+            .matches("not-sent")
+            .count(),
+        2
+    );
     assert!(q.delivery_ledger(MediumWindow).unwrap().is_empty());
     q.append_records(SecurityAudit, &data, Some(true)).unwrap();
     assert!(q.fallback_active);

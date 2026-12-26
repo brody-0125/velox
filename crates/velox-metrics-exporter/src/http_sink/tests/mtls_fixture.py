@@ -1,5 +1,7 @@
 """One local test authority, two TLS handshakes, no external network or saved keys."""
 import http.server
+import hashlib
+import re
 import json
 import os
 from pathlib import Path
@@ -28,8 +30,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         assert self.path == "/v1/traces"
         assert self.connection.getpeercert()["subject"] == ((("commonName", "sender"),),)
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        assert body["resourceSpans"] and len(self.headers["Idempotency-Key"]) == 64
+        wire = self.rfile.read(int(self.headers["Content-Length"]))
+        ident = self.headers["Idempotency-Key"]
+        assert json.loads(wire)["resourceSpans"] and re.fullmatch("[0-9a-f]{64}", ident)
+        saved = root / (ident + ".json")
+        with saved.open("xb") as stream:
+            stream.write(wire)
+            stream.flush()
+            os.fsync(stream.fileno())
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        print(json.dumps([saved.name, hashlib.sha256(saved.read_bytes()).hexdigest()]), flush=True)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", "2")

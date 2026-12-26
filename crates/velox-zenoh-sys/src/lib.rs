@@ -21,6 +21,7 @@ pub struct Config {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    DuplicateDelivery,
     InvalidConfig,
     UntrustedTime,
     WrongRole,
@@ -227,6 +228,9 @@ impl Session {
         wire.extend_from_slice(&n.to_be_bytes());
         wire.extend_from_slice(batch.dict_sha256().as_bytes());
         wire.extend_from_slice(batch.payload());
+        if !batch.claim_delivery() {
+            return Err(Error::DuplicateDelivery);
+        }
         self.put(BATCH_SUBJECT, &wire)
     }
     pub fn subscribe_local(&mut self, key: &str) -> Result<(), Error> {

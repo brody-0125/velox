@@ -182,6 +182,11 @@ impl ResilientOtlpHttpSink {
             .and_then(reqwest::Body::as_bytes)
             .ok_or_else(|| SinkError::Rejected("missing_wire_body".into()))?;
         let records = records(events)?;
+        if let ExportOutcome::SendBatchCompressed { batch, .. } = &outcome {
+            if !batch.claim_delivery() {
+                return Err(SinkError::Rejected("duplicate_delivery".into()));
+            }
+        }
         let pending = spool
             .stage_http(
                 class(urgent),
@@ -196,6 +201,9 @@ impl ResilientOtlpHttpSink {
                     SinkError::Spool(e)
                 }
             })?;
+        let Some(pending) = pending else {
+            return Ok(SinkReceipt::LocallyPersisted);
+        };
         request.headers_mut().insert(
             "Idempotency-Key",
             pending
@@ -213,8 +221,10 @@ impl ResilientOtlpHttpSink {
             .execute(request)
             .await
             .map_err(SinkError::Client)?;
-        receipt::check(response).await?;
-        spool.acknowledge_http(pending).map_err(SinkError::Spool)?;
+        let response_sha256 = receipt::check(response).await?;
+        spool
+            .acknowledge_http(pending, response_sha256)
+            .map_err(SinkError::Spool)?;
         Ok(SinkReceipt::AcceptedByHttpEndpoint)
     }
 }

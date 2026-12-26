@@ -18,9 +18,8 @@ async fn local_mutual_tls_requires_client_identity_and_off_host_rejects_unmeasur
         .spawn()
         .unwrap();
     let mut line = String::new();
-    BufReader::new(fixture.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
+    let mut response = BufReader::new(fixture.stdout.take().unwrap());
+    response.read_line(&mut line).unwrap();
     let (dir, url): (PathBuf, String) = serde_json::from_str(&line).unwrap();
     let ca = std::fs::read(dir.join("ca.pem")).unwrap();
     let mut identity = std::fs::read(dir.join("sender.pem")).unwrap();
@@ -49,6 +48,29 @@ async fn local_mutual_tls_requires_client_identity_and_off_host_rejects_unmeasur
         SinkReceipt::AcceptedByHttpEndpoint
     );
     assert!(fixture.wait().unwrap().success());
+    line.clear();
+    response.read_line(&mut line).unwrap();
+    let (saved, digest): (String, String) = serde_json::from_str(&line).unwrap();
+    let restarted = PersistentTelemetryQueue::new(store.join("p"), store.join("f"));
+    let ledger = restarted
+        .delivery_ledger(SpoolClass::SecurityAudit)
+        .unwrap();
+    assert_eq!(ledger.len(), 1);
+    let row = &ledger[0];
+    assert_eq!(row.state, DeliveryState::Accepted);
+    assert_eq!(saved, format!("{}.json", row.id));
+    assert_eq!(row.wire_sha256, digest);
+    assert_eq!(
+        row.response_sha256,
+        Some(format!("{:x}", Sha256::digest(b"{}")))
+    );
+    eprintln!(
+        "receiver match: id={} file={} wire_sha256={} response_sha256={}",
+        row.id,
+        saved,
+        digest,
+        row.response_sha256.as_ref().unwrap()
+    );
     assert!(!dir.exists());
     std::fs::remove_dir_all(store).unwrap();
 }
@@ -312,6 +334,48 @@ async fn failure_to_retain_an_unconfirmed_send_is_visible() {
         sink.send(outcome(), &mut queue).await,
         Err(SinkError::Spool(_))
     ));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn unavailable_primary_defers_one_batch_without_a_network_attempt() {
+    let root = root();
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("p"), "unavailable").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1/traces", listener.local_addr().unwrap());
+    let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
+    let sink = ResilientOtlpHttpSink::new(&url, 500, WireFormat::VeloxZstdGateway).unwrap();
+    let (batch, compressed) = batch(88, true);
+    let outcome = ExportOutcome::SendBatchCompressed {
+        batch: batch.clone(),
+        compressed: compressed.clone(),
+    };
+    assert_eq!(
+        sink.send(outcome, &mut queue).await.unwrap(),
+        SinkReceipt::LocallyPersisted
+    );
+    assert!(queue.fallback_active);
+    std::fs::remove_file(root.join("p")).unwrap();
+    assert_eq!(queue.try_recover_from_tmpfs().unwrap(), 2);
+    let paths = queue.segment_paths(SpoolClass::MediumWindow).unwrap();
+    assert_eq!(paths.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(&paths[0])
+            .unwrap()
+            .matches("not-sent")
+            .count(),
+        2
+    );
+    assert!(
+        matches!(sink.send(ExportOutcome::SendBatchCompressed{batch,compressed},&mut queue).await,
+        Err(SinkError::Rejected(ref reason)) if reason=="duplicate_delivery")
+    );
     assert_eq!(
         listener.accept().unwrap_err().kind(),
         io::ErrorKind::WouldBlock

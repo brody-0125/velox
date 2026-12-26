@@ -134,6 +134,7 @@ fn actual_native_guarded_batch_wire_metadata() {
     assert_eq!(p.publish_batch(&mixed), Err(Error::UntrustedTime));
     std::thread::sleep(Duration::from_millis(150));
     p.publish_batch(&c).unwrap();
+    assert_eq!(p.publish_batch(&c.clone()), Err(Error::DuplicateDelivery));
     let wire = receive(&mut listener);
     assert!(wire.len() > 4096, "wire length {}", wire.len());
     eprintln!("native fragmented batch wire bytes: {}", wire.len());

@@ -474,6 +474,35 @@ impl PersistentTelemetryQueue {
         }
         Ok(out)
     }
+    /// Count abandoned staging bytes under the same exclusive directory lock
+    /// as writers. They cannot be promoted to deliveries or acknowledged.
+    pub fn interrupted_writes(&self, class: SpoolClass) -> io::Result<(u64, u64)> {
+        self.check_distinct()?;
+        let prefix = pending_prefix(class);
+        let (mut count, mut bytes) = (0u64, 0u64);
+        for dir in [&self.primary_dir, &self.fallback_dir] {
+            if !dir.try_exists()? {
+                continue;
+            }
+            if !dir.symlink_metadata()?.is_dir() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let _lock = lock_directory(dir)?;
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                    if !entry.file_type()?.is_file() {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    bytes = bytes
+                        .checked_add(entry.metadata()?.len())
+                        .ok_or_else(no_space)?;
+                    count = count.checked_add(1).ok_or_else(no_space)?;
+                }
+            }
+        }
+        Ok((count, bytes))
+    }
 }
 fn lock_directory(dir: &Path) -> io::Result<File> {
     let f = File::open(dir)?;
@@ -688,6 +717,63 @@ mod tests {
             }
             file.write_all(data)
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kill_mid_replacement_preserves_old_segment_and_quarantines_partial_bytes() {
+        const CHILD: &str = "VELOX_TEST_INTERRUPTED_REPLACE";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = PathBuf::from(root);
+            let mut queue =
+                PersistentTelemetryQueue::new(root.join("primary"), root.join("fallback"));
+            queue.replace = |class, dir, target, bytes, durable| {
+                atomic_replace_with(class, dir, target, bytes, durable, |file, bytes| {
+                    file.write_all(&bytes[..7])?;
+                    file.sync_all()?;
+                    private_file(&dir.join("staged"))?;
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                    Err(io::ErrorKind::TimedOut.into())
+                })
+            };
+            let _ = queue.append_records(
+                SpoolClass::SecurityAudit,
+                &[json!({"seq":1}), json!({"seq":2})],
+                None,
+            );
+            panic!("test parent did not interrupt the writer");
+        }
+        let (root, p, f) = roots();
+        let mut queue = PersistentTelemetryQueue::new(&p, &f);
+        let class = SpoolClass::SecurityAudit;
+        queue.append_security_audit(&json!({"seq":0})).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("kill_mid_replacement_preserves_old_segment")
+            .env(CHILD, &root)
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        while !p.join("staged").exists() && start.elapsed() < std::time::Duration::from_secs(8) {
+            assert!(child.try_wait().unwrap().is_none());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
+        let mut queue = PersistentTelemetryQueue::new(&p, &f);
+        assert_eq!(queue.interrupted_writes(class).unwrap(), (1, 7));
+        let paths = queue.segment_paths(class).unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(fs::read(&paths[0]).unwrap(), b"{\"seq\":0}\n");
+        assert_eq!(queue.try_recover_from_tmpfs().unwrap(), 0);
+        queue
+            .append_records(class, &[json!({"seq":1}), json!({"seq":2})], None)
+            .unwrap();
+        assert_eq!(
+            fs::read(&paths[0]).unwrap(),
+            b"{\"seq\":0}\n{\"seq\":1}\n{\"seq\":2}\n"
+        );
+        eprintln!("interrupted replacement: previous=1 staged_files=1 staged_bytes=7 committed_after_restart=3");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

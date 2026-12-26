@@ -22,6 +22,7 @@ struct Binding {
     endpoint_sha256: String,
     wire_sha256: String,
     count: usize,
+    response_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,7 @@ pub struct DeliveryRecord {
     pub id: String,
     pub endpoint_sha256: String,
     pub wire_sha256: String,
+    pub response_sha256: Option<String>,
     pub count: usize,
     pub state: DeliveryState,
     pub path: PathBuf,
@@ -87,6 +89,10 @@ fn unknown(binding: &Binding, index: usize, event: &Value) -> io::Result<Value> 
     }
     obj.insert("delivery".into(), json!(DeliveryState::Unknown));
     obj.insert("binding".into(), json!(binding));
+    obj.insert(
+        "binding_sha256".into(),
+        json!(digest(&serde_json::to_vec(binding)?)),
+    );
     obj.insert("index".into(), json!(index));
     Ok(row)
 }
@@ -94,13 +100,14 @@ fn unknown(binding: &Binding, index: usize, event: &Value) -> io::Result<Value> 
 impl PersistentTelemetryQueue {
     /// Requires the persistent store even when tmpfs is available. No network
     /// operation is safe if a restart could forget an outstanding attempt.
+    /// None means that the batch was retained as not-sent on fallback.
     pub fn stage_http(
         &mut self,
         class: SpoolClass,
         events: &[Value],
         endpoint: &[u8],
         wire: &[u8],
-    ) -> io::Result<PendingDelivery> {
+    ) -> io::Result<Option<PendingDelivery>> {
         if events.is_empty() || endpoint.is_empty() || wire.is_empty() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -109,15 +116,19 @@ impl PersistentTelemetryQueue {
             endpoint_sha256: digest(endpoint),
             wire_sha256: digest(wire),
             count: events.len(),
+            response_sha256: None,
         };
-        let rows = events
+        let mut rows = events
             .iter()
             .enumerate()
             .map(|(index, event)| unknown(&binding, index, event))
             .collect::<io::Result<Vec<_>>>()?;
         let bytes = encode_lines(&rows, self.policy.max_file_bytes)?;
         let dir = self.primary_dir.clone();
-        ensure_dir(&dir)?;
+        self.check_distinct()?;
+        if ensure_dir(&dir).is_err() {
+            return self.defer_http(class, &mut rows);
+        }
         self.check_distinct()?;
         let _lock = lock_directory(&dir)?;
         for c in SpoolClass::ALL {
@@ -156,18 +167,42 @@ impl PersistentTelemetryQueue {
             return Err(no_space());
         }
         let path = dir.join(format!("{name}{}", binding.delivery_id));
-        self.put(class, &dir, &path, &bytes, true)
-            .map_err(|e| e.error)?;
-        Ok(PendingDelivery {
+        if let Err(failure) = self.put(class, &dir, &path, &bytes, true) {
+            if failure.committed || failure.disallow_fallback {
+                return Err(failure.error);
+            }
+            return self.defer_http(class, &mut rows);
+        }
+        Ok(Some(PendingDelivery {
             class,
             binding,
             path,
-        })
+        }))
+    }
+
+    fn defer_http(
+        &mut self,
+        class: SpoolClass,
+        rows: &mut [Value],
+    ) -> io::Result<Option<PendingDelivery>> {
+        for row in rows.iter_mut() {
+            row["delivery"] = json!("not-sent");
+        }
+        self.fallback_active = true;
+        self.append_records(class, rows, Some(true))?;
+        Ok(None)
     }
 
     /// Only call after verifying the endpoint response. A failed commit must
     /// be inspected via the ledger, never treated as permission to retry.
-    pub fn acknowledge_http(&mut self, pending: PendingDelivery) -> io::Result<()> {
+    pub fn acknowledge_http(
+        &mut self,
+        pending: PendingDelivery,
+        response_sha256: String,
+    ) -> io::Result<()> {
+        if !is_digest(&response_sha256) {
+            return Err(invalid());
+        }
         let PendingDelivery {
             class,
             binding,
@@ -182,7 +217,11 @@ impl PersistentTelemetryQueue {
         {
             return Err(invalid());
         }
-        let bytes = encode_lines(&[receipt(&binding)?], self.policy.max_file_bytes)?;
+        let acknowledged = Binding {
+            response_sha256: Some(response_sha256),
+            ..binding
+        };
+        let bytes = encode_lines(&[receipt(&acknowledged)?], self.policy.max_file_bytes)?;
         self.put(class, &dir, &path, &bytes, true)
             .map_err(|e| e.error)
     }
@@ -208,6 +247,7 @@ impl PersistentTelemetryQueue {
                 id: binding.delivery_id,
                 endpoint_sha256: binding.endpoint_sha256,
                 wire_sha256: binding.wire_sha256,
+                response_sha256: binding.response_sha256,
                 count: binding.count,
                 state,
                 path,
@@ -250,18 +290,21 @@ impl PersistentTelemetryQueue {
                 &binding.wire_sha256,
             ]
             .iter()
-            .any(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .any(|h| !is_digest(h))
         {
             return Err(invalid());
         }
         match state {
             DeliveryState::Accepted => {
-                if rows.len() != 1 || *first != receipt(&binding)? {
+                if !binding.response_sha256.as_deref().is_some_and(is_digest)
+                    || rows.len() != 1
+                    || *first != receipt(&binding)?
+                {
                     return Err(invalid());
                 }
             }
             DeliveryState::Unknown => {
-                if rows.len() != binding.count {
+                if binding.response_sha256.is_some() || rows.len() != binding.count {
                     return Err(invalid());
                 }
                 for (index, row) in rows.iter_mut().enumerate() {
@@ -278,4 +321,10 @@ impl PersistentTelemetryQueue {
         }
         Ok((binding, state))
     }
+}
+fn is_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
