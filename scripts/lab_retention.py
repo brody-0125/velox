@@ -314,6 +314,20 @@ def reconcile(records, report):
             "automatic_replay": False, "release": "HOLD"}
 
 
+def journal_bytes(path):
+    """Accept a bounded, closed reconciliation file. Never wait for a stream."""
+    limit = 8 * 1024 * 1024
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+        before = os.fstat(source.fileno())
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+                and 0 < before.st_size <= limit, "invalid journal file")
+        data = source.read(limit + 1)
+        after = os.fstat(source.fileno())
+        require(before.st_size == len(data) == after.st_size and before.st_mtime_ns == after.st_mtime_ns,
+                "journal changed during verification")
+    return data
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -329,8 +343,7 @@ if __name__ == "__main__":
 
     try:
         _, _, inventory = verify_snapshot(args.backup, args.sha256)
-        require(args.journal.stat().st_size <= 8 * 1024 * 1024, "journal too large")
-        result = reconcile(inventory, json.loads(args.journal.read_bytes(), object_pairs_hook=unique))
+        result = reconcile(inventory, json.loads(journal_bytes(args.journal), object_pairs_hook=unique))
     except (KeyError, TypeError, ValueError, OSError, RecursionError, sqlite3.Error):
         parser.exit(1, "Snapshot or journal verification failed\n")
     print(json.dumps(result, sort_keys=True))

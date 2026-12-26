@@ -85,6 +85,8 @@ storage, `send_with_time_recheck` also measures after the durable write and
 requires [continuity between readings](time-retention.md#decide-whether-to-send).
 If authorization fails after staging and before HTTP starts, the journal
 retains the full batch as `clock-expired`. Upgrade readers before writers.
+Use `segment_paths` to list retained payloads, including expired attempts.
+Use the journal inventory below to distinguish expiry from an unknown response.
 The host must verify how a real server enforces client certificates.
 
 ## Reconcile delivery

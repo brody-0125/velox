@@ -219,6 +219,27 @@ class RetentionTests(unittest.TestCase):
             with store.open_archive(self.root):
                 self.fail("silently reinitialized a missing store")
 
+    def test_offline_inventory_requires_a_bounded_single_link_regular_file(self):
+        file = self.base / "ledger.json"
+        file.write_bytes(b"{}")
+        self.assertEqual(store.journal_bytes(file), b"{}")
+        alias = self.base / "other"
+        alias.symlink_to(file)
+        with self.assertRaises(OSError):
+            store.journal_bytes(alias)
+        alias.unlink()
+        os.link(file, alias)
+        with self.assertRaises(ValueError):
+            store.journal_bytes(alias)
+        alias.unlink()
+        os.mkfifo(alias)
+        with self.assertRaises(ValueError):
+            store.journal_bytes(alias)
+        with file.open("r+b") as target:
+            target.truncate(8 * 1024 * 1024 + 1)
+        with self.assertRaises(ValueError):
+            store.journal_bytes(file)
+
     def test_strict_reconciliation_and_cli_exit_codes(self):
         one, two = item(1), item(2)
         with store.open_archive(self.root, create=True) as archive:

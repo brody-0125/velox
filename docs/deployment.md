@@ -38,3 +38,6 @@ and Jaeger UI provide diagnostics. The Compose deployment remains unverified.
 Use the [isolated Collector recovery test](time-retention.md#restart-a-real-collector-during-an-outage)
 to exercise mTLS, a persistent queue and a downstream outage with a separate
 configuration. It publishes no host ports and leaves the Compose stack alone.
+The independent [Jaeger test](time-retention.md#check-the-jaeger-query-window)
+uses a private Badger volume and a short test retention period. Its settings
+apply only to that test.

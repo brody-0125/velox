@@ -2,12 +2,13 @@
 
 Use this procedure to check when a synthetic trace may leave a process and
 which batches survived a collector restart. Keep the release decision on
-HOLD. The lab tests two protocols with separate receivers.
+HOLD. Each path uses a separate receiver and a separate set of probes.
 
 | Path | Confirmation at the sender | Independent check |
 | --- | --- | --- |
 | Rust exporter to the reference receiver | Exact `commit-v1` receipt over mutual TLS (mTLS) | Compare a closed backup with the sender journal |
 | OpenTelemetry Collector to a test backend | Count HTTP 200 responses for the outage experiment | Recover the persistent queue and compare all normalized spans with the generated inputs |
+| Direct OTLP to Jaeger with Badger | Count HTTP 200 responses from the local test instance | Query both groups of synthetic traces before and after expiry and restart |
 
 ## Decide whether to send
 
@@ -98,7 +99,9 @@ reached first stops new writes. The separate sender limit remains 4,096
 HTTP entries per class. Monitor both limits and archive before either fills.
 The lab never deletes rows based on a timestamp.
 
-1. Stop writers. Save the sender inventory with `reconcile_http`. Preserve
+1. Stop writers. Save the sender inventory with `reconcile_http` in a closed
+   regular file with one link, up to 8 MiB. The verifier rejects streams,
+   symlinks and oversized inventories. Preserve
    the last verified sequence and chain digest separately from the active
    receiver.
 2. Use `Archive.snapshot` to create a new backup. Record the resulting
@@ -162,6 +165,24 @@ Exit 0 means a consistent inventory with no unknown attempts. Exit 1 signals
 a failed integrity or reconciliation check. Exit 2 preserves unresolved
 attempts even if the receiver contains their bytes. None authorizes deployment.
 
+### Add delay to the private loopback interface
+
+On Linux with `tc` and [netem](https://man7.org/linux/man-pages/man8/tc-netem.8.html),
+run each setting in a fresh namespace. The wrapper sets up the queueing
+discipline on the private loopback interface before it drops privileges.
+
+```bash
+scripts/test-time-retention.sh ./lab-output-low --delay-ms 5
+scripts/test-time-retention.sh ./lab-output-high --delay-ms 75
+```
+
+Each case records 60 samples, starting with an authenticated recent poll.
+At 5 ms, require at least one usable reading and one confirmed delivery.
+At 75 ms, require estimates above budget for every authenticated recent poll,
+zero usable readings and a local-only probe. Check the measured fields in
+`samples.jsonl` and the stored count in `report.json`. The configured delay
+describes the loopback queue. Use the chrony reports for the observed delay.
+
 ## Separate elapsed time from event timestamps
 
 ```bash
@@ -223,6 +244,35 @@ object. The Collector re-encodes OTLP. The backend normalizes the omitted
 empty status message and checks all generated content before committing it.
 This path does not carry the custom Rust commit receipt back through the
 Collector. Persistent queue retries occur inside the Collector only.
+
+## Check the Jaeger query window
+
+Use [the separate test](../scripts/test_jaeger_retention.py) to observe
+the lifetime of traces in the same Jaeger version as the Compose example.
+This test uses [Badger on a private volume](https://www.jaegertracing.io/docs/1.76/deployment/#badger---local-storage).
+It submits synthetic OTLP directly over plaintext loopback in a Docker
+network namespace with no uplink or published ports. All generated time
+and trust attributes are fixtures. The time gate and mTLS checks run
+separately. Leave the Compose services and production routes unchanged.
+
+```bash
+python3 -I scripts/test_jaeger_retention.py --pull
+python3 -I scripts/test_jaeger_retention.py --ttl-seconds 57600
+```
+
+The first command sets a 180-second time to live (TTL). The second sets
+16 hours. The test submits 32 traces, kills Jaeger and checks the same IDs
+after restarting on the original volume. Halfway through the interval, it
+adds another 32 traces. Inspect `checks` for the elapsed active, boot and
+wall times, the ages of the synthetic events and both visible counts.
+Before expiry expect 32 and 32. After expiry and a second restart expect
+0 and 32. Each visible trace must retain both span IDs, start times,
+durations, service name, operation and the three Velox attributes.
+
+The test pins the version because it uses Jaeger's
+[internal query interface](https://www.jaegertracing.io/docs/1.76/architecture/apis/#http-json-internal).
+A missing query result shows a change in visibility. Physical deletion,
+retention in backups and legal hold enforcement require separate evidence.
 
 ## Evidence still needed for release
 

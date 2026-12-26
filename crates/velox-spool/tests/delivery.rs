@@ -128,6 +128,10 @@ fn expired_before_send_preserves_payload_and_blocks_replay_across_restart() {
     assert_eq!(row.count, 2);
     assert!(row.response_sha256.is_none());
     assert_eq!(row.state, DeliveryState::ClockExpired);
+    assert_eq!(
+        restarted.segment_paths(MediumWindow).unwrap(),
+        std::slice::from_ref(&row.path)
+    );
     let data = fs::read_to_string(&row.path).unwrap();
     let contents: Vec<Value> = data
         .lines()
