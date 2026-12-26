@@ -45,6 +45,7 @@ The default workspace does not require an installed Zenoh-pico library. Use the 
 - [Requirements-to-evidence traceability](docs/requirement-traceability.md) and [lab acceptance review](docs/lab-acceptance-review.md)
 - [Local deployment profiles](docs/deployment.md)
 - [Security boundaries and known gaps](docs/security.md)
+- [Guarded telemetry and HTTP receipt policy](docs/guarded-egress.md)
 - [Third-party dependencies and licensing](THIRD_PARTY.md)
 
 The [changelog](CHANGELOG.md) tracks changes to the laboratory. Review open issues or submit proposed changes through the repository's normal review process.

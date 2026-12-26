@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 use serde_json::{json, Value};
 use std::{collections::HashMap, io};
-use velox_egress_guard::evaluate_remote_egress;
+use velox_egress_guard::{inspect_envelope, EnvelopeFacts};
+pub use velox_egress_guard::{BATCH_SUBJECT, LOCAL_TIME_SUBJECT};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 pub mod local_access;
 pub mod local_transport;
@@ -22,32 +23,39 @@ pub enum EgressError {
     InvalidBatchConfig,
     Serialization,
 }
-pub fn check_egress_plaintext(key: &str, payload: &[u8]) -> Result<(), EgressError> {
+fn checked_facts(key: &str, payload: &[u8]) -> Result<EnvelopeFacts, EgressError> {
     if payload.is_empty() {
         return Err(EgressError::EmptyPayload);
     }
-    let decision = evaluate_remote_egress(key, payload);
-    if decision.allow {
-        Ok(())
-    } else {
-        Err(EgressError::Blocked(decision.reason))
-    }
+    inspect_envelope(key, payload).map_err(|reason| EgressError::Blocked(reason.into()))
 }
-/// Private fields ensure downstream sends originate from a successful plaintext check.
+
+pub fn check_egress_plaintext(key: &str, payload: &[u8]) -> Result<(), EgressError> {
+    checked_facts(key, payload)?
+        .require_remote()
+        .map_err(|reason| EgressError::Blocked(reason.into()))
+}
+
+/// Checked plaintext for local staging. Remote sinks must also check observation time trust.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuardedEvent {
     key: String,
     payload: Vec<u8>,
     priority: EventPriority,
+    facts: EnvelopeFacts,
 }
 impl GuardedEvent {
     pub fn new(key: &str, payload: &[u8], priority: EventPriority) -> Result<Self, EgressError> {
-        check_egress_plaintext(key, payload)?;
+        let facts = checked_facts(key, payload)?;
         Ok(Self {
             key: key.into(),
             payload: payload.into(),
             priority,
+            facts,
         })
+    }
+    pub fn time_trusted(&self) -> bool {
+        self.facts.time_trusted
     }
     pub fn key(&self) -> &str {
         &self.key
@@ -81,6 +89,9 @@ impl GuardedBatch {
     }
     pub fn events(&self) -> &[GuardedEvent] {
         &self.events
+    }
+    pub fn time_trusted(&self) -> bool {
+        self.events.iter().all(GuardedEvent::time_trusted)
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,7 +245,15 @@ impl ZenohBridgeEgressHandler {
         raw_payload: &[u8],
         now: u64,
     ) -> Result<(), BridgeError> {
-        let event = match GuardedEvent::new(key, raw_payload, EventPriority::NormalTelemetry) {
+        let checked =
+            GuardedEvent::new(key, raw_payload, EventPriority::NormalTelemetry).and_then(|event| {
+                event
+                    .facts
+                    .require_remote()
+                    .map_err(|reason| EgressError::Blocked(reason.into()))?;
+                Ok(event)
+            });
+        let event = match checked {
             Ok(e) => {
                 self.metrics.egress_allowed += 1;
                 e
@@ -353,7 +372,9 @@ mod tests {
         let queue = PersistentTelemetryQueue::new(root.join("primary"), root.join("fallback"));
         let mut h = ZenohBridgeEgressHandler::new(queue, 100);
         let mut sink = FailingSink { calls: 0 };
-        let p = envelope();
+        let mut trusted: Value = serde_json::from_slice(&envelope()).unwrap();
+        trusted["time"]["time_trusted"] = json!(true);
+        let p = serde_json::to_vec(&trusted).unwrap();
         assert!(matches!(
             h.forward_to_remote(&mut sink, "raw_can.1", &p, 10),
             Err(BridgeError::Egress(_))

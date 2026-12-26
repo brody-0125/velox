@@ -13,6 +13,7 @@ use std::{
     io,
     num::NonZeroU32,
 };
+use velox_egress_guard::Namespace;
 
 const AUDIT_CAPACITY: usize = 128;
 
@@ -49,6 +50,13 @@ pub enum Interface {
 }
 
 impl Interface {
+    fn namespace(self) -> Namespace {
+        match self {
+            Self::Telemetry => Namespace::Telemetry,
+            Self::Audit => Namespace::Audit,
+        }
+    }
+
     fn index(self) -> usize {
         match self {
             Self::Telemetry => 0,
@@ -234,7 +242,7 @@ impl LocalServiceGate {
         self.record(interface, Operation::Discover, result)
     }
 
-    /// Resolve the interface from the guarded event's priority, not a claimed route.
+    /// Require the subject to match the priority-selected interface before discovery.
     /// Success means queue admission only, not downstream delivery.
     pub fn publish(
         &mut self,
@@ -242,7 +250,10 @@ impl LocalServiceGate {
         event: TransportEvent,
         now_ms: u64,
     ) -> Result<(), AccessError> {
-        let interface = event.event().priority().into();
+        let interface = Interface::from(event.event().priority());
+        if event.event().facts.namespace != interface.namespace() {
+            return self.record(interface, Operation::Publish, Err(AccessError::Denied));
+        }
         let result = self
             .authorize(caller, interface, Operation::Publish)
             .and_then(|()| self.service(interface))

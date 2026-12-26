@@ -1,8 +1,31 @@
 #![forbid(unsafe_code)]
 use serde_json::Value;
-use velox_contracts::{validate_cross_rules, ContractError};
+use velox_contracts::{parse_unique_json, validate_cross_rules, ContractError};
 
 pub const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
+pub const MAX_KEY_BYTES: usize = 256;
+pub const BATCH_SUBJECT: &str = "telemetry/velox/batch/v1";
+pub const LOCAL_TIME_SUBJECT: &str = "telemetry/local-time";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Namespace {
+    Telemetry,
+    Audit,
+}
+
+/// Facts about a checked envelope. Local staging does not grant permission to offload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnvelopeFacts {
+    pub namespace: Namespace,
+    pub time_trusted: bool,
+}
+
+impl EnvelopeFacts {
+    pub fn require_remote(self) -> Result<(), &'static str> {
+        self.time_trusted.then_some(()).ok_or("UNTRUSTED_TIME")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressDecision {
     pub allow: bool,
@@ -15,19 +38,18 @@ fn deny(reason: &str) -> EgressDecision {
     }
 }
 fn forbidden(key: &str) -> bool {
-    let k = key.to_ascii_lowercase();
-    let blocked = [
-        "raw_can",
-        "raw_frame",
-        "can_id",
-        "bus_src",
-        "vin_plain",
-        "vin",
-        "private_key",
-        "dbc",
-        "oem_key",
-    ];
-    k.split(['/', '.', ':']).any(|s| blocked.contains(&s)) || k.contains("private_key")
+    // Compare the same private names in snake_case, kebab-case and camelCase.
+    key.split(['/', '.', ':']).any(|component| {
+        let name: String = component
+            .chars()
+            .filter(|c| !matches!(c, '_' | '-'))
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        matches!(
+            name.as_str(),
+            "rawcan" | "rawframe" | "canid" | "bussrc" | "vinplain" | "vin" | "dbc" | "oemkey"
+        ) || name.contains("privatekey")
+    })
 }
 fn forbidden_fields(v: &Value) -> bool {
     match v {
@@ -36,35 +58,61 @@ fn forbidden_fields(v: &Value) -> bool {
         _ => false,
     }
 }
-/// Remote publishing accepts concrete, scrubbed event envelopes only.
-/// Local canonical signal subjects and wildcard expressions are never forwarded.
-pub fn evaluate_remote_egress(key_expr: &str, raw_payload: &[u8]) -> EgressDecision {
-    if key_expr.is_empty()
-        || key_expr.contains(['*', '?', '\0'])
-        || key_expr.bytes().any(|b| b.is_ascii_whitespace())
-        || forbidden(key_expr)
-        || key_expr.to_ascii_lowercase().starts_with("velox/v1/canon/")
-        || key_expr.to_ascii_lowercase().starts_with("sdv/v1/canon/")
-    {
-        return deny("FORBIDDEN_KEY");
+fn namespace(key: &str) -> Option<Namespace> {
+    if key.len() > MAX_KEY_BYTES || key == BATCH_SUBJECT || forbidden(key) {
+        return None;
     }
+    let (root, rest) = key.split_once(['/', '.'])?;
+    if !rest.split(['/', '.']).all(|segment| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    }) {
+        return None;
+    }
+    match root {
+        "telemetry" => Some(Namespace::Telemetry),
+        "audit" => Some(Namespace::Audit),
+        _ => None,
+    }
+}
+
+/// Check plaintext before staging. A boot-relative observation can stay local.
+pub fn inspect_envelope(key: &str, raw_payload: &[u8]) -> Result<EnvelopeFacts, &'static str> {
+    let namespace = namespace(key).ok_or("FORBIDDEN_KEY")?;
     if raw_payload.is_empty() || raw_payload.len() > MAX_ENVELOPE_BYTES {
-        return deny("INVALID_PAYLOAD_SIZE");
+        return Err("INVALID_PAYLOAD_SIZE");
     }
-    let Ok(event) = serde_json::from_slice::<Value>(raw_payload) else {
-        return deny("INVALID_JSON");
-    };
+    let event = parse_unique_json(raw_payload).map_err(|_| "INVALID_JSON")?;
     if forbidden_fields(&event) {
-        return deny("FORBIDDEN_PAYLOAD_FIELD");
+        return Err("FORBIDDEN_PAYLOAD_FIELD");
     }
     if let Err(errors) = validate_cross_rules(&event) {
         if errors.contains(&ContractError::PrivacyNotScrubbed) {
-            return deny("UNSCRUBBED_EVENT_BLOCKED");
+            return Err("UNSCRUBBED_EVENT_BLOCKED");
         }
         if errors.contains(&ContractError::UntrustedTimeExposesUtc) {
-            return deny("UNTRUSTED_UTC_BLOCKED");
+            return Err("UNTRUSTED_UTC_BLOCKED");
         }
-        return deny("INVALID_EVENT_CONTRACT");
+        return Err("INVALID_EVENT_CONTRACT");
+    }
+    let time_trusted = event["time"]["time_trusted"] == true;
+    if key == LOCAL_TIME_SUBJECT && time_trusted {
+        return Err("FORBIDDEN_KEY");
+    }
+    Ok(EnvelopeFacts {
+        namespace,
+        time_trusted,
+    })
+}
+
+/// Remote publishing additionally requires trust at observation time.
+pub fn evaluate_remote_egress(key_expr: &str, raw_payload: &[u8]) -> EgressDecision {
+    if let Err(reason) =
+        inspect_envelope(key_expr, raw_payload).and_then(EnvelopeFacts::require_remote)
+    {
+        return deny(reason);
     }
     EgressDecision {
         allow: true,
@@ -112,6 +160,7 @@ mod tests {
     #[test]
     fn scrubbed_only_and_valid_json() {
         let mut e = envelope();
+        e["time"]["time_trusted"] = json!(true);
         assert!(decision("telemetry.speed", &e).allow);
         e["privacy"]["scrubbed"] = json!(false);
         assert_eq!(

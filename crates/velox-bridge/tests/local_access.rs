@@ -33,6 +33,14 @@ fn claim(id_: u32, role: Role) -> AssertedPrincipal {
 }
 
 fn event(priority: EventPriority, tag: u8) -> TransportEvent {
+    let key = match priority {
+        NormalTelemetry => "telemetry/sample",
+        CriticalAudit => "audit/sample",
+    };
+    with_key(key, priority, tag)
+}
+
+fn with_key(key: &str, priority: EventPriority, tag: u8) -> TransportEvent {
     let payload = json!({
         "transport_mode": "listen_only",
         "privacy": {"scrubbed": true},
@@ -40,12 +48,7 @@ fn event(priority: EventPriority, tag: u8) -> TransportEvent {
         "checksum_sha256": "a".repeat(64),
         "value": 12
     });
-    let guarded = GuardedEvent::new(
-        "telemetry/sample",
-        &serde_json::to_vec(&payload).unwrap(),
-        priority,
-    )
-    .unwrap();
+    let guarded = GuardedEvent::new(key, &serde_json::to_vec(&payload).unwrap(), priority).unwrap();
     TransportEvent::new(guarded, TraceId::new([tag; 16]).unwrap()).unwrap()
 }
 
@@ -174,6 +177,49 @@ fn publish_derives_interface_and_denial_cannot_submit_or_advance_time() {
         assert_eq!(lab.take_memory_event(), Some(expected));
     }
     assert_eq!(lab.poll(2).unwrap(), None);
+}
+
+#[test]
+fn namespace_mismatch_is_denied_before_discovery_or_clock_update() {
+    let mut lab = gate(LocalAdapterConfig::Memory { slots: 2 });
+    for (caller, priority, key, interface) in [
+        (
+            claim(1, TELEMETRY),
+            NormalTelemetry,
+            "audit.health",
+            Interface::Telemetry,
+        ),
+        (
+            claim(2, AUDIT),
+            CriticalAudit,
+            "telemetry/sample",
+            Interface::Audit,
+        ),
+    ] {
+        let item = with_key(key, priority, 1);
+        assert_eq!(
+            lab.publish(caller, item.clone(), 500),
+            Err(AccessError::Denied)
+        );
+        assert_eq!(
+            lab.audit_records().last().unwrap().outcome,
+            AuditOutcome::Denied
+        );
+        let provider = match interface {
+            Interface::Telemetry => claim(4, TELEMETRY_SINK),
+            Interface::Audit => claim(5, AUDIT_SINK),
+        };
+        lab.register(provider, interface).unwrap();
+        assert_eq!(lab.publish(caller, item, 500), Err(AccessError::Denied));
+        assert_eq!(lab.poll(1).unwrap(), None);
+        let allowed = event(priority, 2);
+        lab.publish(caller, allowed.clone(), 1).unwrap();
+        assert_eq!(
+            lab.poll(1).unwrap().unwrap().outcome,
+            SendOutcome::AdapterAccepted
+        );
+        assert_eq!(lab.take_memory_event(), Some(allowed));
+    }
 }
 
 #[test]

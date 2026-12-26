@@ -18,9 +18,22 @@ pub struct CompressedBatch {
     dict_id: u32,
     dict_sha256: String,
     original_len: usize,
+    original_sha256: [u8; 32],
+    time_trusted: bool,
     payload: Vec<u8>,
 }
 impl CompressedBatch {
+    /// In-process provenance only. These facts are not added to the wire header.
+    pub fn time_trusted(&self) -> bool {
+        self.time_trusted
+    }
+
+    /// The fallback records must describe the same plaintext as the compressed request.
+    pub fn matches_batch(&self, batch: &GuardedBatch) -> bool {
+        self.original_len == batch.payload().len()
+            && self.original_sha256 == <[u8; 32]>::from(Sha256::digest(batch.payload()))
+    }
+
     pub fn dict_id(&self) -> u32 {
         self.dict_id
     }
@@ -83,6 +96,8 @@ impl ZstdDictBatchCompressor {
             dict_id: self.dict_id,
             dict_sha256: self.dict_sha256.clone(),
             original_len: input.len(),
+            original_sha256: Sha256::digest(input).into(),
+            time_trusted: batch.time_trusted(),
             payload: self
                 .compressor
                 .compress(input)
@@ -132,6 +147,13 @@ mod tests {
             .unwrap();
         let b = d.flush().unwrap();
         let compressed = c.compress_batch(&b).unwrap();
+        assert!(compressed.matches_batch(&b));
+        assert!(!compressed.time_trusted());
+        d.enqueue("telemetry/other", &p, EventPriority::NormalTelemetry, 1)
+            .unwrap();
+        let different = d.flush().unwrap();
+        assert_eq!(different.payload().len(), b.payload().len());
+        assert!(!compressed.matches_batch(&different));
         assert_eq!(
             ZstdDictBatchCompressor::decode(&compressed, dictionary, 8, 16384).unwrap(),
             b.payload()

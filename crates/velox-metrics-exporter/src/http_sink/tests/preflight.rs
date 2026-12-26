@@ -1,0 +1,148 @@
+use super::*;
+use velox_bridge::{
+    CompressedBatch, EventPriority, GuardedBatch, TelemetryBatcher, ZstdDictBatchCompressor,
+};
+
+fn batch(tag: u8, trusted: bool) -> (GuardedBatch, CompressedBatch) {
+    let mut staging = TelemetryBatcher::new(4096, 100).unwrap();
+    for time_trusted in [true, trusted] {
+        let data = json!({
+            "transport_mode":"listen_only",
+            "privacy":{"scrubbed":true},
+            "time":{"time_trusted":time_trusted},
+            "checksum_sha256":"a".repeat(64),
+            "span":{"name":"collect","tag":tag}
+        });
+        let event = GuardedEvent::new(
+            "telemetry/speed",
+            &serde_json::to_vec(&data).unwrap(),
+            EventPriority::NormalTelemetry,
+        )
+        .unwrap();
+        staging.enqueue(event, 0).unwrap();
+    }
+    let plain = staging.flush().unwrap();
+    let dict = b"telemetry";
+    let sha = format!("{:x}", Sha256::digest(dict));
+    let compressed = ZstdDictBatchCompressor::new(dict, 1, &sha, 1, 4096)
+        .unwrap()
+        .compress_batch(&plain)
+        .unwrap();
+    (plain, compressed)
+}
+
+#[tokio::test]
+async fn rejects_relabelled_local_data_and_mismatched_gateway_bytes_before_connecting() {
+    let root = root();
+    let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1/traces", listener.local_addr().unwrap());
+    let (plain, _) = batch(1, true);
+    let (mixed, untrusted) = batch(2, false);
+    let (_, unrelated) = batch(3, true);
+    let local = mixed.events()[1].clone();
+    let mut no_span: Value = serde_json::from_slice(plain.events()[0].payload()).unwrap();
+    no_span.as_object_mut().unwrap().remove("span");
+    let non_otlp = GuardedEvent::new(
+        "telemetry/speed",
+        &serde_json::to_vec(&no_span).unwrap(),
+        EventPriority::CriticalAudit,
+    )
+    .unwrap();
+    for wire in [WireFormat::OtlpJson, WireFormat::VeloxZstdGateway] {
+        let sink = ResilientOtlpHttpSink::new(&url, 500, wire).unwrap();
+        let invalid = ExportOutcome::SendImmediateRaw(non_otlp.clone());
+        assert!(
+            matches!(sink.send(invalid, &mut queue).await, Err(SinkError::Rejected(ref s)) if s == "invalid_span")
+        );
+        assert_eq!(
+            sink.send(ExportOutcome::LocalOnly(local.clone()), &mut queue)
+                .await
+                .unwrap(),
+            SinkReceipt::LocallyPersisted
+        );
+        for item in [
+            ExportOutcome::SendImmediateRaw(local.clone()),
+            ExportOutcome::SendBatchCompressed {
+                batch: mixed.clone(),
+                compressed: untrusted.clone(),
+            },
+        ] {
+            assert!(
+                matches!(sink.send(item, &mut queue).await, Err(SinkError::Rejected(ref s)) if s == "untrusted_time")
+            );
+        }
+    }
+    let sink = ResilientOtlpHttpSink::new(&url, 500, WireFormat::VeloxZstdGateway).unwrap();
+    for compressed in [unrelated, untrusted] {
+        let item = ExportOutcome::SendBatchCompressed {
+            batch: plain.clone(),
+            compressed,
+        };
+        assert!(
+            matches!(sink.send(item, &mut queue).await, Err(SinkError::Rejected(ref s)) if s == "batch_mismatch")
+        );
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    let paths = queue.segment_paths(SpoolClass::MediumWindow).unwrap();
+    let saved = std::fs::read_to_string(&paths[0]).unwrap();
+    assert_eq!(saved.matches("local-only").count(), 4);
+    assert_eq!(saved.matches("not-sent").count(), 4);
+    assert!(!saved.contains("delivery-unknown"));
+    assert!(!saved.contains(r#""tag":3"#));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn failure_to_retain_an_unconfirmed_send_is_visible() {
+    let root = root();
+    std::fs::create_dir(&root).unwrap();
+    for name in ["p", "f"] {
+        std::fs::write(root.join(name), b"unavailable").unwrap();
+    }
+    let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
+    let (url, t) = mock("200 OK", "invalid");
+    let sink = ResilientOtlpHttpSink::new(&url, 5000, WireFormat::OtlpJson).unwrap();
+    assert!(matches!(
+        sink.send(outcome(), &mut queue).await,
+        Err(SinkError::Spool(_))
+    ));
+    t.join().unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn gateway_sends_matching_bytes_and_preserves_all_records_on_uncertain_delivery() {
+    let root = root();
+    let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
+    let (batch, compressed) = batch(9, true);
+    for (status, ok) in [("200 OK", true), ("503 Service Unavailable", false)] {
+        let (url, t) = mock(status, "{}");
+        let sink = ResilientOtlpHttpSink::new(&url, 5000, WireFormat::VeloxZstdGateway).unwrap();
+        let item = ExportOutcome::SendBatchCompressed {
+            batch: batch.clone(),
+            compressed: compressed.clone(),
+        };
+        let result = sink.send(item, &mut queue).await;
+        assert_eq!(
+            matches!(result, Ok(SinkReceipt::AcceptedByHttpEndpoint)),
+            ok
+        );
+        let request = t.join().unwrap();
+        let cut = request.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let headers = std::str::from_utf8(&request[..cut])
+            .unwrap()
+            .to_ascii_lowercase();
+        assert!(headers.contains("content-encoding: zstd"));
+        assert_eq!(&request[cut + 4..], compressed.payload());
+    }
+    let paths = queue.segment_paths(SpoolClass::MediumWindow).unwrap();
+    let saved = std::fs::read_to_string(&paths[0]).unwrap();
+    assert_eq!(saved.matches("delivery-unknown").count(), 2);
+    assert_eq!(saved.matches(r#""tag":9"#).count(), 2);
+    std::fs::remove_dir_all(root).unwrap();
+}

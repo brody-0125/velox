@@ -12,7 +12,7 @@ number of receive slots, or `UdpLoopback` with a nonzero port on
 `127.0.0.1`. For the latter, create a `LoopbackObserver` and use its address
 as the peer. Other destinations are rejected before a socket is opened.
 
-Construct a `GuardedEvent` with the existing egress checks. Wrap it in a
+Construct a `GuardedEvent` with the [local staging checks](guarded-egress.md). Wrap it in a
 `TransportEvent` with a nonzero 16-byte trace ID. The wrapper preserves the
 guarded payload bytes, key, and priority. Both adapters require a key of
 at most 256 bytes and an encoded event of at most 1,200 bytes. The UDP

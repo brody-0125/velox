@@ -38,6 +38,13 @@ fn actual_native_guarded_publish_and_reopen() {
     let conf = cfg(Role::RemoteOffload, &addr, false);
     let mut p = Session::open(&conf).unwrap();
     std::thread::sleep(Duration::from_millis(150));
+    let local = std::str::from_utf8(PAYLOAD)
+        .unwrap()
+        .replace(r#""time_trusted":true"#, r#""time_trusted":false"#);
+    assert_eq!(
+        p.publish_remote("telemetry/speed", local.as_bytes()),
+        Err(Error::UntrustedTime)
+    );
     assert_eq!(
         p.publish_remote("telemetry/speed", b"raw"),
         Err(Error::Blocked)
@@ -77,6 +84,21 @@ fn actual_native_guarded_batch_wire_metadata() {
     listener.subscribe_local(BATCH_SUBJECT).unwrap();
     let mut p = Session::open(&cfg(Role::RemoteOffload, &addr, false)).unwrap();
     let mut dispatcher = GuardedTelemetryDispatcher::new(16384, 500).unwrap();
+    let dict = b"example";
+    let hash = "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c";
+    let mut compressor = ZstdDictBatchCompressor::new(dict, 8, hash, 1, 16384).unwrap();
+    let local = std::str::from_utf8(PAYLOAD)
+        .unwrap()
+        .replace(r#""time_trusted":true"#, r#""time_trusted":false"#);
+    for body in [PAYLOAD, local.as_bytes(), PAYLOAD] {
+        dispatcher
+            .enqueue("telemetry/speed", body, EventPriority::NormalTelemetry, 0)
+            .unwrap();
+    }
+    let mixed = compressor
+        .compress_batch(&dispatcher.flush().unwrap())
+        .unwrap();
+    assert_eq!(p.publish_batch(&mixed), Err(Error::UntrustedTime));
     // Deterministic synthetic entropy ensures actual fragmentation is exercised.
     let mut state = 0x123456789abcdef0u64;
     for _ in 0..12 {
@@ -97,12 +119,11 @@ fn actual_native_guarded_batch_wire_metadata() {
             .unwrap();
     }
     let batch = dispatcher.flush().unwrap();
-    let dict = b"example";
-    let hash = "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c";
-    let c = ZstdDictBatchCompressor::new(dict, 8, hash, 1, 16384)
-        .unwrap()
-        .compress_batch(&batch)
-        .unwrap();
+    let c = compressor.compress_batch(&batch).unwrap();
+    p.set_time_trusted(false);
+    assert_eq!(p.publish_batch(&c), Err(Error::UntrustedTime));
+    p.set_time_trusted(true);
+    assert_eq!(p.publish_batch(&mixed), Err(Error::UntrustedTime));
     std::thread::sleep(Duration::from_millis(150));
     p.publish_batch(&c).unwrap();
     let wire = receive(&mut listener);
