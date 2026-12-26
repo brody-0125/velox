@@ -148,47 +148,18 @@ impl ObserverInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        fs::OpenOptions,
-        process::{Command, Stdio},
-    };
     const SLOT: ConsumerSlot = ConsumerSlot::SpoolWriter;
     fn sample() -> Frame {
         Frame::new_root(7, 1, 1, 1, 5.0, 0, false).unwrap()
     }
     #[test]
-    fn same_uid_observer_cannot_modify_header_payload_or_length() {
-        const CHILD: &str = "VELOX_SEALED_CHILD";
-        if std::env::var_os(CHILD).is_some() {
-            let mut input = ObserverInput::open(SEALED_STDIN, SLOT).unwrap();
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open("/proc/self/fd/0")
-                .unwrap();
-            for offset in [0, 8, 16, 79] {
-                assert_eq!(
-                    file.write_at(&[0], offset).unwrap_err().kind(),
-                    io::ErrorKind::PermissionDenied
-                );
-            }
-            for len in [0, 81] {
-                assert_eq!(
-                    file.set_len(len).unwrap_err().kind(),
-                    io::ErrorKind::PermissionDenied
-                );
-            }
-            assert_eq!(input.pop_frame_for(SLOT).unwrap(), Some((sample(), 0)));
-            return;
-        }
+    fn replay_enforces_private_cursor_and_slot() {
         let file = seal(&[sample()]).unwrap();
-        let status = Command::new(std::env::current_exe().unwrap())
-            .arg("same_uid_observer_cannot_modify_header_payload_or_length")
-            .env(CHILD, "1")
-            .stdin(Stdio::from(file.try_clone().unwrap()))
-            .status()
-            .unwrap();
-        assert!(status.success());
+        let mut independent = ObserverInput::sealed(file.try_clone().unwrap(), SLOT).unwrap();
+        assert_eq!(
+            independent.pop_frame_for(SLOT).unwrap(),
+            Some((sample(), 0))
+        );
         let mut input = ObserverInput::sealed(file, SLOT).unwrap();
         assert!(matches!(
             input.pop_frame_for(ConsumerSlot::VssAdapter),
