@@ -175,7 +175,7 @@ each hour, reopens the database, verifies an independent backup copy and
 compares the sender ledger. After 10 hours it restores a verified backup
 into a fresh directory and continues there. It checks the first backup again
 at the end. Inspect `samples.jsonl`, `report.json` and the checkpoint
-inventories. The harness records time-based denials separately from
+inventories. The script records time-based denials separately from
 uncertain HTTP outcomes. It never retries the same staged delivery.
 
 The second command writes 16,384 deterministic fixtures marked one hour
@@ -200,7 +200,7 @@ Contrib 0.132.0, mTLS on both hops and a 128-request
 [persistent sending queue](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.132.0/exporter/exporterhelper/README.md#persistent-queue)
 with [file synchronization](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.132.0/extension/storage/filestorage/README.md).
 The two processes share an isolated Docker network namespace with no
-uplink. The receiver first returns HTTP 503. The harness kills the Collector
+uplink. The receiver first returns HTTP 503. The test kills the Collector
 and starts a new one on the same queue volume. The backend also returns
 503 once after a commit to exercise duplicate detection. Test volumes and
 containers are removed on completion.

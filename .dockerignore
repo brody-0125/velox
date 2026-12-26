@@ -1,5 +1,9 @@
 target/
 .git/
 reports/
+lab-output/
+lab-output-faults/
+lab-output-soak/
+lab-output-calendar/
 **/__pycache__/
 *.tar.gz
