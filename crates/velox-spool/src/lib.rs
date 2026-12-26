@@ -9,8 +9,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 pub mod compressed_spool;
+mod delivery;
 mod write_budget;
 pub use compressed_spool::CompressedSpoolWriter;
+pub use delivery::{DeliveryRecord, DeliveryState, PendingDelivery};
 use write_budget::{pending_prefix, WriteBudget};
 pub use write_budget::{SpoolWriteLimits, SpoolWriteStats};
 
@@ -91,6 +93,50 @@ fn fail(e: io::Error) -> WriteFailure {
 fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
+fn ensure_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    if !dir.try_exists()? {
+        let parent = dir
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        if !parent.try_exists()? {
+            ensure_dir(parent)?;
+        }
+        if let Err(e) = builder.create(dir) {
+            if e.kind() != io::ErrorKind::AlreadyExists {
+                return Err(e);
+            }
+        }
+        sync_dir(parent)?;
+    }
+    let meta = dir.symlink_metadata()?;
+    if !meta.is_dir() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o022 != 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(())
+}
+fn private_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.write(true).create_new(true).open(path)
+}
 /// Each atomic replacement either retains the old file or installs a complete new file.
 /// A post-rename sync failure is ambiguous and never causes automatic fallback.
 fn atomic_replace(
@@ -112,14 +158,15 @@ fn atomic_replace_with(
     write_data: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
 ) -> Result<(), WriteFailure> {
     let tmp = dir.join(format!("{}{}", pending_prefix(class), stamp()));
+    let mut f = private_file(&tmp).map_err(fail)?;
     let prep = (|| {
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         write_data(&mut f, data)?;
         if durable {
             f.sync_all()?;
         }
         Ok::<_, io::Error>(())
     })();
+    drop(f);
     if let Err(e) = prep {
         let _ = fs::remove_file(&tmp);
         return Err(fail(e));
@@ -143,7 +190,10 @@ fn segments(dir: &Path, class: SpoolClass) -> io::Result<Vec<PathBuf>> {
     for e in fs::read_dir(dir)? {
         let e = e?;
         let name = e.file_name();
-        if e.file_type()?.is_file() && name.to_string_lossy().starts_with(&prefix) {
+        if name.to_string_lossy().starts_with(&prefix) {
+            if !e.file_type()?.is_file() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
             out.push(e.path());
         }
     }
@@ -243,20 +293,18 @@ impl PersistentTelemetryQueue {
         record: &Value,
         override_sync: Option<bool>,
     ) -> io::Result<()> {
-        if self.primary_dir == self.fallback_dir {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "primary and fallback must differ",
-            ));
-        }
-        let mut bytes = serde_json::to_vec(record)?;
-        bytes.push(b'\n');
-        if bytes.len() as u64 > self.policy.max_file_bytes {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "record exceeds segment limit",
-            ));
-        }
+        self.append_records(class, std::slice::from_ref(record), override_sync)
+    }
+
+    /// A batch occupies one segment. Never publish a prefix, even across rotation.
+    pub fn append_records(
+        &mut self,
+        class: SpoolClass,
+        records: &[Value],
+        override_sync: Option<bool>,
+    ) -> io::Result<()> {
+        self.check_distinct()?;
+        let bytes = encode_lines(records, self.policy.max_file_bytes)?;
         // An override cannot disable a critical record's durability contract.
         let durable = class.requires_immediate_fsync() || override_sync.unwrap_or(false);
         if !self.fallback_active {
@@ -278,14 +326,17 @@ impl PersistentTelemetryQueue {
         line: &[u8],
         durable: bool,
     ) -> Result<(), WriteFailure> {
-        fs::create_dir_all(dir).map_err(fail)?;
+        ensure_dir(dir).map_err(fail)?;
+        let _lock = lock_directory(dir).map_err(|error| WriteFailure {
+            error,
+            committed: false,
+            disallow_fallback: true,
+        })?;
         let paths = segments(dir, class).map_err(fail)?;
         // An immutable recovered segment is never appended to: its name is a recovery identity.
-        if let Some(active) = paths.last().filter(|p| {
-            !p.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .contains(".recovered-")
+        if let Some(active) = paths.iter().rev().find(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            !name.contains(".recovered-") && !name.contains(".frozen-")
         }) {
             let size = fs::metadata(active).map_err(fail)?.len();
             if size.saturating_add(line.len() as u64) <= self.policy.max_file_bytes {
@@ -311,10 +362,32 @@ impl PersistentTelemetryQueue {
             self.fallback_active = false;
             return Ok(0);
         }
-        fs::create_dir_all(&self.primary_dir)?;
+        ensure_dir(&self.primary_dir)?;
+        ensure_dir(&self.fallback_dir)?;
+        self.check_distinct()?;
+        let _primary = lock_directory(&self.primary_dir)?;
+        let _fallback = lock_directory(&self.fallback_dir)?;
         let mut count = 0u64;
         for class in SpoolClass::ALL {
             for src in segments(&self.fallback_dir, class)? {
+                // Freeze before copying. After a crash between copy and unlink a
+                // new fallback write must never extend the recovered source.
+                let original = src
+                    .file_name()
+                    .ok_or(io::ErrorKind::InvalidData)?
+                    .to_string_lossy();
+                let prefix = format!("{}.frozen-", class.file_name());
+                let src = if original.starts_with(&prefix) {
+                    src.clone()
+                } else {
+                    let frozen = self.fallback_dir.join(format!("{prefix}{original}"));
+                    if frozen.try_exists()? {
+                        return Err(io::ErrorKind::AlreadyExists.into());
+                    }
+                    fs::rename(&src, &frozen)?;
+                    frozen
+                };
+                sync_dir(&self.fallback_dir)?;
                 let bytes = fs::read(&src)?;
                 if bytes.len() as u64 > self.policy.max_file_bytes
                     || (!bytes.is_empty() && !bytes.ends_with(b"\n"))
@@ -329,18 +402,21 @@ impl PersistentTelemetryQueue {
                     ));
                 }
                 let digest = format!("{:x}", Sha256::digest(&bytes));
-                let source_id = src
+                let frozen_name = src
                     .file_name()
                     .ok_or(io::ErrorKind::InvalidData)?
                     .to_string_lossy();
+                let source_id = frozen_name
+                    .strip_prefix(&prefix)
+                    .ok_or(io::ErrorKind::InvalidData)?;
                 let dst = self.primary_dir.join(format!(
                     "{}.recovered-{}-{}",
                     class.file_name(),
                     source_id,
                     digest
                 ));
-                if dst.exists() {
-                    if fs::read(&dst)? != bytes {
+                if dst.try_exists()? {
+                    if !dst.symlink_metadata()?.is_file() || fs::read(&dst)? != bytes {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
                             "recovery identity conflict",
@@ -372,7 +448,59 @@ impl PersistentTelemetryQueue {
                 out.extend(segments(dir, class)?);
             }
         }
+        if self.primary_dir.is_dir() {
+            out.extend(
+                self.delivery_ledger(class)?
+                    .into_iter()
+                    .filter(|r| r.state == DeliveryState::Unknown)
+                    .map(|r| r.path),
+            );
+        }
         Ok(out)
+    }
+}
+fn lock_directory(dir: &Path) -> io::Result<File> {
+    let f = File::open(dir)?;
+    // A fork can briefly retain the open description until exec closes it.
+    // Bound contention. Never block a writer indefinitely or switch stores.
+    for _ in 0..32 {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(1))
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(io::ErrorKind::WouldBlock.into())
+}
+fn encode_lines(records: &[Value], limit: u64) -> io::Result<Vec<u8>> {
+    if records.is_empty() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut bytes = Vec::new();
+    for record in records {
+        serde_json::to_writer(&mut bytes, record)?;
+        bytes.push(b'\n');
+        if bytes.len() as u64 > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "batch exceeds segment limit",
+            ));
+        }
+    }
+    Ok(bytes)
+}
+impl PersistentTelemetryQueue {
+    fn check_distinct(&self) -> io::Result<()> {
+        if self.primary_dir == self.fallback_dir
+            || (self.primary_dir.is_dir()
+                && self.fallback_dir.is_dir()
+                && self.primary_dir.canonicalize()? == self.fallback_dir.canonicalize()?)
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(())
     }
 }
 #[cfg(test)]
@@ -568,7 +696,9 @@ mod tests {
         );
         let e = q.try_recover_from_tmpfs().unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
-        assert_eq!(q.segment_paths(SpoolClass::SecurityAudit).unwrap(), stored);
+        let frozen = q.segment_paths(SpoolClass::SecurityAudit).unwrap();
+        assert_eq!(frozen.len(), 1);
+        assert_eq!(fs::read(&frozen[0]).unwrap(), b"{\"seq\":1}\n");
         drop(q);
         let mut q = PersistentTelemetryQueue::new(&p, &f)
             .with_write_limits(limits([100; 6], 20))

@@ -2,6 +2,7 @@ use super::*;
 use velox_bridge::{
     CompressedBatch, EventPriority, GuardedBatch, TelemetryBatcher, ZstdDictBatchCompressor,
 };
+use velox_spool::DeliveryState;
 
 fn batch(tag: u8, trusted: bool) -> (GuardedBatch, CompressedBatch) {
     let mut staging = TelemetryBatcher::new(4096, 100).unwrap();
@@ -29,6 +30,127 @@ fn batch(tag: u8, trusted: bool) -> (GuardedBatch, CompressedBatch) {
         .compress_batch(&plain)
         .unwrap();
     (plain, compressed)
+}
+
+#[tokio::test]
+async fn receipt_binds_wire_and_suppresses_duplicates_across_restart() {
+    let root = root();
+    let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
+    let (url, t) = mock("200 OK", "{}");
+    let sink = ResilientOtlpHttpSink::new(&url, 5000, WireFormat::OtlpJson).unwrap();
+    sink.send(observed(45), &mut queue).await.unwrap();
+    let request = String::from_utf8(t.join().unwrap()).unwrap();
+    let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+    drop(queue);
+    let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
+    let ledger = queue.delivery_ledger(SpoolClass::SecurityAudit).unwrap();
+    assert_eq!(ledger.len(), 1);
+    let r = &ledger[0];
+    assert_eq!(r.state, DeliveryState::Accepted);
+    assert!(headers
+        .to_ascii_lowercase()
+        .contains(&format!("idempotency-key: {}", r.id)));
+    assert_eq!(r.endpoint_sha256, format!("{:x}", Sha256::digest(&url)));
+    assert_eq!(r.wire_sha256, format!("{:x}", Sha256::digest(body)));
+    assert!(!std::fs::read_to_string(&r.path)
+        .unwrap()
+        .contains("collect"));
+    assert!(queue
+        .segment_paths(SpoolClass::SecurityAudit)
+        .unwrap()
+        .is_empty());
+    assert!(
+        matches!(sink.send(observed(45),&mut queue).await,Err(SinkError::Rejected(ref s)) if s=="duplicate_delivery")
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn killed_sender_preserves_one_complete_batch_and_cannot_automatically_resend() {
+    const CHILD: &str = "VELOX_HTTP_KILL_CHILD";
+    if let Ok(dir) = std::env::var(CHILD) {
+        let dir = std::path::PathBuf::from(dir);
+        let mut queue = PersistentTelemetryQueue::new(dir.join("p"), dir.join("f"));
+        let url = std::env::var("VELOX_TEST_LOCAL_ENDPOINT").unwrap();
+        assert!(url.starts_with("http://127.0.0.1:"));
+        let sink = ResilientOtlpHttpSink::new(&url, 30000, WireFormat::VeloxZstdGateway).unwrap();
+        let (batch, compressed) = batch(61, true);
+        let _ = sink
+            .send(
+                ExportOutcome::SendBatchCompressed { batch, compressed },
+                &mut queue,
+            )
+            .await;
+        panic!("expected parent to kill this process before any HTTP receipt");
+    }
+    let root = root();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/traces", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["killed_sender_preserves_one_complete_batch", "--nocapture"])
+        .env(CHILD, &root)
+        .env("VELOX_TEST_LOCAL_ENDPOINT", &url)
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(10) =>
+            {
+                assert!(child.try_wait().unwrap().is_none());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("sender did not connect: {other:?}");
+            }
+        }
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut first = [0; 4];
+    stream.read_exact(&mut first).unwrap();
+    assert_eq!(&first, b"POST");
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
+    let ledger = queue.delivery_ledger(SpoolClass::MediumWindow).unwrap();
+    assert_eq!(ledger.len(), 1);
+    let r = &ledger[0];
+    assert_eq!(r.state, DeliveryState::Unknown);
+    assert_eq!(r.count, 2);
+    let (batch, compressed) = batch(61, true);
+    assert_eq!(
+        r.wire_sha256,
+        format!("{:x}", Sha256::digest(compressed.payload()))
+    );
+    assert_eq!(std::fs::read_to_string(&r.path).unwrap().lines().count(), 2);
+    let sink = ResilientOtlpHttpSink::new(&url, 500, WireFormat::VeloxZstdGateway).unwrap();
+    let result = sink
+        .send(
+            ExportOutcome::SendBatchCompressed { batch, compressed },
+            &mut queue,
+        )
+        .await;
+    assert!(matches!(result,Err(SinkError::Rejected(ref s)) if s=="duplicate_delivery"));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    eprintln!(
+        "kill recovery: id={} state=unknown count=2 file={} wire_sha256={}",
+        r.id,
+        r.path.file_name().unwrap().to_string_lossy(),
+        r.wire_sha256
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
@@ -134,13 +256,18 @@ async fn failure_to_retain_an_unconfirmed_send_is_visible() {
         std::fs::write(root.join(name), b"unavailable").unwrap();
     }
     let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
-    let (url, t) = mock("200 OK", "invalid");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1/traces", listener.local_addr().unwrap());
     let sink = ResilientOtlpHttpSink::new(&url, 5000, WireFormat::OtlpJson).unwrap();
     assert!(matches!(
         sink.send(outcome(), &mut queue).await,
         Err(SinkError::Spool(_))
     ));
-    t.join().unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -148,8 +275,8 @@ async fn failure_to_retain_an_unconfirmed_send_is_visible() {
 async fn gateway_sends_matching_bytes_and_preserves_all_records_on_uncertain_delivery() {
     let root = root();
     let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
-    let (batch, compressed) = batch(9, true);
     for (status, ok) in [("200 OK", true), ("503 Service Unavailable", false)] {
+        let (batch, compressed) = batch(if ok { 8 } else { 9 }, true);
         let (url, t) = mock(status, "{}");
         let sink = ResilientOtlpHttpSink::new(&url, 5000, WireFormat::VeloxZstdGateway).unwrap();
         let item = ExportOutcome::SendBatchCompressed {

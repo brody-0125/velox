@@ -52,6 +52,8 @@ impl ResilientOtlpHttpSink {
         }
         let client = Client::builder()
             .timeout(Duration::from_millis(timeout_ms))
+            .no_proxy()
+            .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(SinkError::Client)?;
@@ -114,15 +116,59 @@ impl ResilientOtlpHttpSink {
                 request.json(&resource_spans(spans))
             }
         };
-        let result = match request.send().await {
-            Ok(response) => receipt::check(response).await,
-            Err(error) => Err(SinkError::Client(error)),
-        };
-        if result.is_err() {
-            persist(spool, events, urgent, "delivery-unknown")?;
-        }
-        result.map(|()| SinkReceipt::AcceptedByHttpEndpoint)
+        let mut request = request.build().map_err(SinkError::Client)?;
+        let wire = request
+            .body()
+            .and_then(reqwest::Body::as_bytes)
+            .ok_or_else(|| SinkError::Rejected("missing_wire_body".into()))?;
+        let records = records(events)?;
+        let pending = spool
+            .stage_http(
+                class(urgent),
+                &records,
+                self.endpoint.as_str().as_bytes(),
+                wire,
+            )
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    SinkError::Rejected("duplicate_delivery".into())
+                } else {
+                    SinkError::Spool(e)
+                }
+            })?;
+        request.headers_mut().insert(
+            "Idempotency-Key",
+            pending
+                .id()
+                .parse()
+                .map_err(|_| SinkError::Rejected("invalid_delivery_id".into()))?,
+        );
+        let response = self
+            .client
+            .execute(request)
+            .await
+            .map_err(SinkError::Client)?;
+        receipt::check(response).await?;
+        spool.acknowledge_http(pending).map_err(SinkError::Spool)?;
+        Ok(SinkReceipt::AcceptedByHttpEndpoint)
     }
+}
+fn class(urgent: bool) -> SpoolClass {
+    if urgent {
+        SpoolClass::SecurityAudit
+    } else {
+        SpoolClass::MediumWindow
+    }
+}
+fn records(events: &[GuardedEvent]) -> Result<Vec<Value>, SinkError> {
+    events
+        .iter()
+        .map(|e| {
+            let decoded: Value =
+                serde_json::from_slice(e.payload()).map_err(SinkError::Serialize)?;
+            Ok(json!({"key":e.key(),"event":decoded}))
+        })
+        .collect()
 }
 fn persist(
     queue: &mut PersistentTelemetryQueue,
@@ -130,21 +176,13 @@ fn persist(
     urgent: bool,
     delivery: &str,
 ) -> Result<(), SinkError> {
-    for e in events {
-        let decoded: Value = serde_json::from_slice(e.payload()).map_err(SinkError::Serialize)?;
-        queue
-            .append_record(
-                if urgent {
-                    SpoolClass::SecurityAudit
-                } else {
-                    SpoolClass::MediumWindow
-                },
-                &json!({"key":e.key(),"event":decoded,"delivery":delivery}),
-                Some(true),
-            )
-            .map_err(SinkError::Spool)?;
+    let mut items = records(events)?;
+    for item in &mut items {
+        item["delivery"] = json!(delivery);
     }
-    Ok(())
+    queue
+        .append_records(class(urgent), &items, Some(true))
+        .map_err(SinkError::Spool)
 }
 #[cfg(test)]
 mod tests {
@@ -157,11 +195,16 @@ mod tests {
     };
     use velox_metrics_ns::OtelTraceContext;
     fn outcome() -> ExportOutcome {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        observed(SEQ.fetch_add(1, Ordering::Relaxed))
+    }
+    fn observed(seq: u64) -> ExportOutcome {
         let dict = b"traceId resourceSpans telemetry";
         let hash = format!("{:x}", Sha256::digest(dict));
         let mut p = OtlpExportPipeline::new(10000, 16384, 500, dict, 7, &hash, 1).unwrap();
         let i = SpanSampleInput {
-            ctx: OtelTraceContext::root(1, 1, 1).unwrap(),
+            ctx: OtelTraceContext::root(1, seq, 1).unwrap(),
             is_error: true,
             is_quarantined: false,
             is_anti_rollback_err: false,
@@ -235,9 +278,12 @@ mod tests {
         (url, t)
     }
     fn root() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static DIR: AtomicU64 = AtomicU64::new(1);
         std::env::temp_dir().join(format!(
-            "velox-otlp-{}-{}",
+            "velox-otlp-{}-{}-{}",
             std::process::id(),
+            DIR.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -397,6 +443,7 @@ mod tests {
             2
         );
         assert!(!raw.to_ascii_lowercase().contains("content-encoding: zstd"));
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn rejects_nonlocal_cleartext() {

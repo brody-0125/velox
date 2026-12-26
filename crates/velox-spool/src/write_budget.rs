@@ -115,7 +115,7 @@ fn resident_bytes(dir: &Path, class: SpoolClass) -> io::Result<u64> {
         let e = e?;
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with(&prefix) {
+        if name.starts_with(&prefix) || name.starts_with(&super::delivery::prefix(class)) {
             if !e.file_type()?.is_file() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
