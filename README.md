@@ -5,7 +5,7 @@ Velox is a read-only edge telemetry laboratory for validating canonical observat
 ## Features
 
 - Validate a canonical signal registry and export deterministic build artifacts.
-- Replay finite synthetic observations into POSIX shared memory with independent consumers.
+- Replay synthetic observations from an immutable Linux snapshot with five independent readers.
 - Evaluate observational WebAssembly (Wasm) rules under fuel, memory and epoch limits.
 - Exercise guarded telemetry transport, Zstandard (Zstd) batches, and bounded local persistence.
 - Verify signed offline release evidence without installing software or changing a vehicle's state.
@@ -14,7 +14,7 @@ The laboratory does not implement vehicle control, safety-rated execution, a pro
 
 ## Quick start
 
-Use Linux x86-64, Rust 1.100.1, a C compiler, Bash and Python 3.11 or later. The first dependency download and compilation may take several minutes.
+Use Linux x86-64, Rust 1.100.1, a C compiler, Bash, OpenSSL 3 and Python 3.11 or later. The first dependency download and compilation may take several minutes.
 
 From the repository root, download the locked dependencies, run the local replay and check its outputs:
 
@@ -46,6 +46,8 @@ The default workspace does not require an installed Zenoh-pico library. Use the 
 - [Local deployment profiles](docs/deployment.md)
 - [Security boundaries and known gaps](docs/security.md)
 - [Guarded telemetry and HTTP receipt policy](docs/guarded-egress.md)
+- [Linux peer identity, clock evidence and recovery checks](docs/software-boundaries.md)
+- [Build and verify a signed inventory for a lab image](docs/image-evidence.md)
 - [Third-party dependencies and licensing](THIRD_PARTY.md)
 
 The [changelog](CHANGELOG.md) tracks changes to the laboratory. Review open issues or submit proposed changes through the repository's normal review process.

@@ -33,6 +33,13 @@ escape. A name can occur in distinct objects. This rule avoids relying on
 which member a downstream JSON reader retains
 ([RFC 8259, section 4](https://www.rfc-editor.org/rfc/rfc8259#section-4)).
 
+Producers call `velox_bridge::encode_envelope` before admission. Hash the
+UTF-8 compact serialization of the recursively sorted JSON object with
+only the top-level `checksum_sha256` removed. Use Rust `serde_json` with
+`float_roundtrip` for this local profile. Compare lowercase hex. Older
+body-only digests must be migrated at the producer. A digest detects
+changes and provides no proof of sender identity.
+
 A rejection by the forwarding handler can write a rate-limited audit
 record with a fixed reason, byte count and boot time. It never copies the
 submitted key or payload into that record. The check cannot identify a
@@ -63,14 +70,16 @@ The HTTP pipeline normally stores an untrusted observation via
 types. Before a send, the sink rechecks eligibility. For the custom
 gateway, it additionally checks that the compressed data came from the
 same flush as the retained events. Keep the original `GuardedBatch` or a
-clone. Rebuilding it from identical observations creates a separate flush
-with its own delivery outcome.
+clone. Rebuilding it from identical observations creates a separate flush.
+The persistent HTTP journal still blocks a second attempt on those same
+ordered observations.
 
 Each flush creates a private, shared marker. The immutable batch, its
 clones and its compressed frames share the marker until the last of them
 is dropped. The sink compares marker identity through
 `CompressedBatch::matches_batch`. Value equality alone cannot distinguish
-repeated observations. The marker contains no plaintext and never enters
+repeated observations. A single atomic claim on the marker covers HTTP and
+native compressed submissions, including clones. It contains no plaintext and never enters
 the wire format or spool. This check is local to the process and does not
 authenticate an event or a peer.
 
@@ -96,8 +105,9 @@ The count can be a JSON integer or a decimal string. The lab rejects
 snake-case spellings of known receipt fields and ignores other extension
 fields. The exporter never
 includes server-supplied text in spool records or denial reasons. An I/O
-failure during fallback returns a spool error. The queue is bounded and
-multi-event persistence is not transactional. See the
+failure during fallback returns a spool error. A batch either fits in
+one bounded transaction or is refused as a whole. Consult the
+[reconciliation procedure](software-boundaries.md#reconcile-delivery) and the
 [OTLP/HTTP response specification](https://opentelemetry.io/docs/specs/otlp/#otlphttp-response)
 for full acceptance, warnings, partial acceptance and retry semantics.
 

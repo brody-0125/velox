@@ -8,7 +8,8 @@ Velox is designed to exercise observation boundaries in a local laboratory. It i
 - The signal sentinel gives a guest no WASI, host imports or vehicle-control API.
 - The host applies fuel, memory and epoch interruption limits. A trapped guest is quarantined; no vehicle rollback or reboot occurs.
 - [Guarded egress](guarded-egress.md) accepts only telemetry or audit subjects and unambiguous JSON. Remote sends require time trust for every observation. Native Zenoh-pico also checks current session trust and allows TCP loopback only.
-- The HTTP exporter distinguishes local retention, preflight refusal and uncertain delivery. It requires a bounded JSON receipt for endpoint acceptance.
+- The HTTP exporter stages the entire batch before transfer. A bounded JSON receipt retires it atomically. Off-host requests require mutual TLS and measured time evidence.
+- The [Linux lab](software-boundaries.md) uses sealed replay by default and provides an opt-in service gate bound to live child processes.
 - Offline release evidence requires signature, artifact hash, compatibility and replay validation before inspection. It never installs the artifact.
 - Local canary evaluation produces a recommendation for review. It never selects vehicles, advances a release ring or pushes a deployment.
 
@@ -18,12 +19,12 @@ The local AOT fixture generator uses a publicly known test signing key. Do not a
 
 | Boundary | Current limitation |
 |---|---|
-| Shared memory | The same owner can map both data and metadata pages read/write. Distinct protected pages, a privileged manager and generation-aware rebind are absent. |
-| Freshness | Observers calculate age since ingestion. Distributed capture timestamps, uncertainty compensation and autonomous absence timers are absent. |
-| Spool | Each local writer has a bounded queue; persistent sink acknowledgment and durable cursor recovery across interruptions are not implemented. |
+| Shared memory | Finite replay seals the snapshot and uses private cursors. Manual POSIX ring exercises still require cooperating owners and explicit lease management. Never grant an untrusted process that account. |
+| Freshness | NTS reports, capture-age bounds and clock epochs cover local evidence. Actual sensor timing, distributed synchronization and target deadlines still need measurement. |
+| Spool | HTTP receipts and pending attempts survive restart on the primary filesystem. Storage requires exclusive ownership, durable filesystem semantics and monitored capacity. Remote storage and exactly-once delivery remain unproven. |
 | Transport | No production authenticated Zenoh or cellular path, no SOME/IP/DDS, no live KUKSA broker. |
-| Trust and privacy | Session and event trust are supplied by the harness. A subject check and named-field filter cannot establish provenance or anonymize arbitrary content. |
-| Release | No HSM installation trust, live key rotation, vehicle installation, secure boot or signed binary SBOM. |
+| Trust and privacy | The synthetic gate and loopback examples accept harness inputs. The Linux gate pins local processes. Field sensor identity, compromised peers and free-text privacy remain outside its scope. |
+| Release | [Signed image evidence](image-evidence.md) uses an ephemeral lab key. HSM trust, field key rotation, secure boot and deployment authority remain external. |
 | Safety | No ASIL qualification, safety MCU, physical fault isolation or real-time deadline assurance. |
 
 The examples do not contain proprietary signal definitions, vehicle identifiers, raw video, private production keys or actual field evidence. A source-derived requirements gap assessment should stay separate from a public-safe implementation repository.

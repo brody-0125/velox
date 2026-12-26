@@ -51,7 +51,7 @@ The adapter produces local JSON Lines, not Eclipse KUKSA gRPC messages. It has n
 
 ## Guarded event
 
-Follow the [guarded egress policy](guarded-egress.md) for subject syntax and HTTP receipts. Staging requires a concrete telemetry or audit key, unique JSON member names, transport mode `listen_only`, explicit `privacy.scrubbed=true`, time trust and a SHA-256 field. The cross-rule validator checks digest format only. The egress guard rejects named private fields and canonical-only subjects. It cannot anonymize arbitrary free text.
+Follow the [guarded egress policy](guarded-egress.md) for subject syntax and HTTP receipts. Staging requires a concrete telemetry or audit key, unique JSON member names, transport mode `listen_only`, explicit `privacy.scrubbed=true`, a time-trust flag and a SHA-256 field. The cross-rule validator checks digest syntax. The egress guard also recomputes the digest, rejects named private fields and excludes canonical-only subjects. Free text still requires upstream scrubbing.
 
 Use `GuardedEvent::new` for local staging. A scrubbed observation without trusted time can be staged if it exposes no UTC in `time.ts_utc`. Both `check_egress_plaintext` and `evaluate_remote_egress` require `time.time_trusted=true` for remote use. A later session clock update cannot change this flag.
 
