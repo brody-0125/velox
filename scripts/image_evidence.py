@@ -16,6 +16,10 @@ from verify_lab_outputs import verify as verify_replay
 NAMES = ("lab-build.json", "velox.spdx.json", "replay.json")
 FILE_LIMIT = 16 * 1024 * 1024
 TYPE = "https://github.com/brody-0125/velox/attestations/lab-image/v1"
+PIN_FILE = "deploy/container/lab-aot.sha256"
+IMAGE_PINS = "/opt/velox/lab-aot.sha256"
+FIXTURE = "/opt/velox/fixture/"
+FIXTURE_NAMES = ("test-only.cwasm", "test-only.manifest.json", "test-only.pub", "test-only.sig")
 
 
 def run(*args, timeout=90):
@@ -39,6 +43,37 @@ def read(path, limit=FILE_LIMIT):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
         raise ValueError(f"invalid evidence file {path.name}")
     return path.read_bytes()
+
+
+def fixture_pins(raw):
+    """Accept exactly the four reviewed paths, with no aliases or duplicate rows."""
+    pins = {}
+    for line in raw.decode("ascii").splitlines():
+        digest, _, name = line.partition("  ")
+        if not SHA256.fullmatch(digest) or name not in FIXTURE_NAMES or name in pins:
+            raise ValueError("unexpected fixture pin")
+        pins[name] = digest
+    if set(pins) != set(FIXTURE_NAMES):
+        raise ValueError("incomplete fixture pins")
+    return {FIXTURE + name: digest for name, digest in pins.items()}
+
+
+def check_fixture_inventory(sbom, raw):
+    """Compare against checkout pins even for a correctly signed inventory."""
+    expected = {**fixture_pins(raw), IMAGE_PINS: sha(raw)}
+    seen = set()
+    for entry in sbom["files"]:
+        name = entry["fileName"]
+        if not name.startswith("./") or any(part in ("", ".", "..") for part in name[2:].split("/")):
+            raise ValueError("unexpected image filename")
+        path = name[1:]
+        if path.startswith(FIXTURE) or path == IMAGE_PINS:
+            digests = [c["checksumValue"] for c in entry["checksums"] if c["algorithm"] == "SHA256"]
+            if path not in expected or path in seen or digests != [expected[path]]:
+                raise ValueError("fixture inventory differs from checkout")
+            seen.add(path)
+    if seen != set(expected):
+        raise ValueError("missing pinned fixture file")
 
 
 def source_files(revision):
@@ -77,9 +112,13 @@ def inventory(container, source, revision, digest, created):
         files[dst] = container_file(container, dst)
         if files[dst] != source[path]:
             raise ValueError("packaged lab input does not match checkout")
-    for ext in ("manifest.json", "pub", "sig", "cwasm"):
-        path = "/opt/velox/fixture/test-only." + ext
+    files[IMAGE_PINS] = container_file(container, IMAGE_PINS, 4096)
+    if files[IMAGE_PINS] != source[PIN_FILE]:
+        raise ValueError("image pin file differs from checkout")
+    for path, expected in fixture_pins(source[PIN_FILE]).items():
         files[path] = container_file(container, path)
+        if sha(files[path]) != expected:
+            raise ValueError("image AOT fixture differs from checkout")
     raw = container_file(container, "/opt/velox/lab-build.json")
     files["/opt/velox/lab-build.json"] = raw
     build = strict(raw)
@@ -174,6 +213,8 @@ def verify(dest, digest, revision, expected_key):
     counts = pred["inventory"]
     if body != statement(digest, revision, data, counts, pred["dpkg_status_sha256"], expected_key):
         raise ValueError("signature subject differs from expected evidence")
+    pins = read(Path(__file__).resolve().parents[1] / PIN_FILE, 4096)
+    check_fixture_inventory(strict(data["velox.spdx.json"]), pins)
     return {"image_sha256": digest, "revision": revision, "issuer_key_sha256": expected_key,
             "statement_sha256": sha(body), "inventory": counts, "signature_verified": True,
             "deployment_authorized": False, "release": "HOLD"}

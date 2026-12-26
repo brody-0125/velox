@@ -36,7 +36,8 @@ def source_hash(files):
 
 
 INPUTS = ("Cargo.toml", "Cargo.lock", "crates", "canonical_model", "adapters", "examples",
-          "Dockerfile", "scripts/image_build.py", "deploy/container/run-aot-lab.sh")
+          "Dockerfile", "scripts/image_build.py", "deploy/container/run-aot-lab.sh",
+          "deploy/container/lab-aot.sha256")
 
 
 def build_inputs():

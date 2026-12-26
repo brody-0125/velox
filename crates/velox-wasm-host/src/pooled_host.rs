@@ -228,15 +228,26 @@ impl PooledWasmHost {
             .map_err(|e| FaultCode::CompileOrInstantiate(e.to_string()))?;
         self.install(module, revision)
     }
-    /// Compile using this host's exact engine configuration. Signing is a distinct
-    /// offline privileged compiler operation; no automatic key or signature is supplied.
+    /// Use the runtime's Wasm policy. On GNU/Linux amd64, precompile for the
+    /// baseline target instead of inferring optional CPU features from the
+    /// build runner. Signing remains a separate offline operation.
     #[cfg(feature = "jit")]
     pub fn precompile_module(bytes: &[u8]) -> Result<Vec<u8>, FaultCode> {
         if bytes.is_empty() || bytes.len() > MAX_MODULE_BYTES {
             return Err(FaultCode::InputTooLarge);
         }
-        make_engine()?
-            .precompile_module(bytes)
+        let mut compiler = config();
+        if cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            compiler
+                .target("x86_64-unknown-linux-gnu")
+                .map_err(|e| FaultCode::CompileOrInstantiate(e.to_string()))?;
+        }
+        Engine::new(&compiler)
+            .and_then(|engine| engine.precompile_module(bytes))
             .map_err(|e| FaultCode::CompileOrInstantiate(e.to_string()))
     }
     #[cfg(feature = "aot")]
