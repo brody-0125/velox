@@ -7,7 +7,7 @@ description = "Canonical-only signal contract validation and deterministic artif
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml.workspace = true
+serde-saphyr.workspace = true
 sha2.workspace = true
 
 [lints]

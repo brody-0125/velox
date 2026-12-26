@@ -45,9 +45,7 @@ pub struct Catalog {
 }
 impl Catalog {
     pub fn load(path: &Path) -> io::Result<Self> {
-        let bytes = read_limited(path, MAX_CONFIG)?;
-        let yaml = std::str::from_utf8(&bytes).map_err(io_error)?;
-        Self::from_yaml(yaml)
+        Self::from_yaml(&velox_canonical_validate::read_lab_yaml(path)?)
     }
     pub fn from_yaml(yaml: &str) -> io::Result<Self> {
         let doc = velox_canonical_validate::validate_yaml(yaml).map_err(io_error)?;

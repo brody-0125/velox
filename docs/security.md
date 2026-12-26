@@ -4,7 +4,7 @@ Velox is designed to exercise observation boundaries in a local laboratory. It i
 
 ## Enforced laboratory boundaries
 
-- The finite collector reads canonical replay files, not a physical bus.
+- The finite collector reads canonical replay files. The registry and projection overlay share a [bounded YAML profile](contracts.md#registry-and-projection-yaml).
 - The signal sentinel gives a guest no WASI, host imports or vehicle-control API.
 - The host applies fuel, memory and epoch interruption limits. A trapped guest is quarantined; no vehicle rollback or reboot occurs.
 - [Guarded egress](guarded-egress.md) accepts only telemetry or audit subjects and unambiguous JSON. Remote sends require time trust for every observation. Native Zenoh-pico also checks current session trust and allows TCP loopback only.

@@ -25,6 +25,24 @@ standard-derived candidates and existing lab coverage separately from runtime ID
 See the [typed observation contract](typed-observation-contract.md) for
 separately versioned offline fixtures. The v1 collector does not consume them.
 
+## Registry and projection YAML
+
+Use one UTF-8 document per file, up to 1 MiB each. The canonical validator,
+runtime catalog, VSS adapter and normalization example share the same
+reader and parser. The lab accepts explicit mappings and sequences up to
+32 levels deep and 65,536 parser nodes. Duplicate mapping keys, anchors,
+aliases, merge keys, non-finite floats and unsupported tags are rejected. Expand shared
+values explicitly before using a file that relied on anchors or merges.
+
+The file reader stops after at most one byte beyond the limit. In-memory
+parsing applies the same size limit. Syntax errors report a location when
+available, without copying source excerpts. Parsing and domain validation
+are separate steps. Registry IDs, permitted mappings and read-only
+direction still have to pass their existing checks.
+
+Run `cargo test --locked --offline -p velox-canonical-validate -p velox-vss-adapter`
+to check the input limits, registry and projection rules.
+
 ## VSS projection
 
 The separate [overlay](../adapters/vss/canonical_to_vss.yaml) binds to the canonical signal registry and COVESA Vehicle Signal Specification (VSS) 4.2. Only the two declared read-only sensor mappings are available. `Vehicle.Speed` converts m/s to km/h. Steering wheel angle converts radians to rounded degrees within the VSS int16 range when its positive-left convention is explicit.

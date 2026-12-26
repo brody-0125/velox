@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml.workspace = true
 velox-canonical-validate = { path = "../velox-canonical-validate" }
 velox-shm-ipc = { path = "../velox-shm-ipc" }
 velox-os-adapters = { path = "../velox-os-adapters" }
