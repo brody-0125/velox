@@ -18,7 +18,7 @@ use velox_spool::PersistentTelemetryQueue;
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let seq: u64 = std::env::args().nth(1).unwrap().parse().unwrap();
-    let expire = std::env::args().nth(2).as_deref() == Some("expire");
+    let mode = std::env::args().nth(2);
     // A non-loopback address on the namespace's own lo exercises the real
     // off-host gate. Never accept an address or trust root via arguments.
     let _local = TcpListener::bind("192.0.2.3:0").unwrap();
@@ -82,10 +82,16 @@ async fn main() {
         "local-only"
     } else {
         let batch = pipeline.flush().unwrap().unwrap();
-        if expire {
+        if mode.as_deref() == Some("expire") {
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
-        match sink.send_with_time(batch, &mut spool, clock.as_ref()).await {
+        let sent = if mode.as_deref() == Some("recheck") {
+            sink.send_with_time_recheck(batch, &mut spool, clock.as_ref().unwrap())
+                .await
+        } else {
+            sink.send_with_time(batch, &mut spool, clock.as_ref()).await
+        };
+        match sent {
             Ok(SinkReceipt::AcceptedByHttpEndpoint) => "accepted",
             Err(SinkError::Rejected(reason)) if reason == "unverified_host_time" => "expired",
             Err(SinkError::Rejected(reason)) if reason == "expired_host_time" => {

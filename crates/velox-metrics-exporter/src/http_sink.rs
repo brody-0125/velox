@@ -3,6 +3,7 @@ use reqwest::{Client, Url};
 use serde_json::{json, Value};
 use std::{io, slice, time::Duration};
 use velox_bridge::GuardedEvent;
+use velox_os_adapters::host_clock::{self, ClockEvidence};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 
 mod receipt;
@@ -142,7 +143,29 @@ impl ResilientOtlpHttpSink {
         &self,
         outcome: ExportOutcome,
         spool: &mut PersistentTelemetryQueue,
-        current: Option<&velox_os_adapters::host_clock::ClockEvidence>,
+        current: Option<&ClockEvidence>,
+    ) -> Result<SinkReceipt, SinkError> {
+        self.send_checked(outcome, spool, current, false).await
+    }
+
+    /// Opt in to a second local chronyd reading on the Tokio blocking pool
+    /// after the journal is durable. Both checks are mandatory, even on
+    /// loopback. No retry or timestamp upgrade occurs on a failed check.
+    pub async fn send_with_time_recheck(
+        &self,
+        outcome: ExportOutcome,
+        spool: &mut PersistentTelemetryQueue,
+        current: &ClockEvidence,
+    ) -> Result<SinkReceipt, SinkError> {
+        self.send_checked(outcome, spool, Some(current), true).await
+    }
+
+    async fn send_checked(
+        &self,
+        outcome: ExportOutcome,
+        spool: &mut PersistentTelemetryQueue,
+        current: Option<&ClockEvidence>,
+        recheck: bool,
     ) -> Result<SinkReceipt, SinkError> {
         let (events, gateway, urgent) = match &outcome {
             ExportOutcome::Dropped | ExportOutcome::Buffered => return Ok(SinkReceipt::NoSend),
@@ -163,8 +186,9 @@ impl ResilientOtlpHttpSink {
             persist(spool, events, urgent, "local-only")?;
             return Err(SinkError::Rejected("untrusted_time".into()));
         }
-        let clock_ok = || !self.off_host || current.is_some_and(|c| c.trusted_now());
-        if self.off_host && (!clock_ok() || events.iter().any(|e| !e.host_time_checked())) {
+        let needs_clock = self.off_host || recheck;
+        let clock_ok = || !needs_clock || current.is_some_and(ClockEvidence::trusted_now);
+        if needs_clock && (!clock_ok() || events.iter().any(|e| !e.host_time_checked())) {
             persist(spool, events, urgent, "not-sent")?;
             return Err(SinkError::Rejected("unverified_host_time".into()));
         }
@@ -240,7 +264,20 @@ impl ResilientOtlpHttpSink {
         );
         // No HTTP operation has started. Distinguish this case from an
         // ambiguous transport failure without removing the duplicate barrier.
-        if !clock_ok() {
+        let authorized = if recheck {
+            match (tokio::runtime::Handle::try_current(), current) {
+                (Ok(handle), Some(prior)) => handle
+                    .spawn_blocking(host_clock::measure)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|next| next.trusted_successor_of(prior)),
+                _ => false,
+            }
+        } else {
+            clock_ok()
+        };
+        if !authorized {
             spool
                 .expire_http_before_send(pending)
                 .map_err(SinkError::Spool)?;

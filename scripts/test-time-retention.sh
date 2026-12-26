@@ -23,7 +23,7 @@ exec unshare --net --mount --pid --fork --kill-child=KILL --mount-proc --propaga
     mkdir -m 0700 /run/velox-full
     mount -t tmpfs -o size=96k,mode=0700,nodev,noexec,nosuid tmpfs /run/velox-full
     ip link set lo up
-    for n in 1 2 3; do ip address add "192.0.2.$n/32" dev lo; done
+    for n in 1 2 3 4; do ip address add "192.0.2.$n/32" dev lo; done
     test -z "$(ip route show default)"
     exec setpriv --bounding-set=-sys_time,-sys_admin,-net_admin \
         python3 -I scripts/time_retention_lab.py "$@"

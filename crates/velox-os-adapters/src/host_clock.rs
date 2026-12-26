@@ -1,6 +1,7 @@
 //! Local Linux NTS evidence for non-real-time observers. No clock adjustments,
 //! network fallback, user-supplied daemon address or time-server identifiers in logs.
 use super::{VehicleOsAdapter, MIN_VALID_UTC_SECS};
+use std::net::IpAddr;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub const MAX_ERROR_NS: u64 = 50_000_000;
@@ -9,6 +10,17 @@ const MAX_BRACKET_NS: u64 = 100_000_000;
 const MAX_STEP_NS: u64 = 2_000_000;
 const VALID_FOR_NS: u64 = 250_000_000;
 const SECOND: u64 = 1_000_000_000;
+const MAX_STAGE_NS: u64 = 3 * SECOND;
+const MAX_SOURCES: usize = 8;
+
+// Private continuity evidence only. Never expose server addresses or
+// filesystem identifiers in a serialized measurement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Selection {
+    socket: (u64, u64),
+    leader: IpAddr,
+    contributors: [Option<(IpAddr, u8)>; MAX_SOURCES],
+}
 
 #[derive(serde::Serialize, Clone, Copy)]
 pub struct ClockEvidence {
@@ -29,6 +41,8 @@ pub struct ClockEvidence {
     utc_ns: u64,
     #[serde(skip)]
     sampled_at: Instant,
+    #[serde(skip)]
+    selection: Selection,
 }
 impl ClockEvidence {
     fn trusted_at(&self, boot: u64, utc: u64) -> bool {
@@ -63,6 +77,38 @@ impl ClockEvidence {
     pub fn trusted_now(&self) -> bool {
         self.current_pair()
             .is_some_and(|(boot, utc)| self.trusted_at(boot, utc))
+    }
+    /// A new measurement may authorize the one pending HTTP execution only
+    /// after a trusted preflight. Never use it to retimestamp old events.
+    pub fn trusted_successor_of(&self, prior: &Self) -> bool {
+        self.current_pair()
+            .is_some_and(|(boot, utc)| self.successor_at(prior, boot, utc))
+    }
+    fn successor_at(&self, prior: &Self, boot: u64, utc: u64) -> bool {
+        if self.selection != prior.selection
+            || !prior.trusted_at(prior.boot_ns, prior.utc_ns)
+            || !self.trusted_at(boot, utc)
+            || self.boot_ns <= prior.boot_ns
+            || self.utc_ns <= prior.utc_ns
+            || boot - prior.boot_ns > MAX_STAGE_NS
+            || self.utc_ns - self.reference_age_ns < prior.utc_ns - prior.reference_age_ns
+        {
+            return false;
+        }
+        let Some(active) = self.sampled_at.checked_duration_since(prior.sampled_at) else {
+            return false;
+        };
+        let elapsed = self.boot_ns - prior.boot_ns;
+        let delta = elapsed
+            .abs_diff(self.utc_ns - prior.utc_ns)
+            .saturating_add((boot - self.boot_ns).abs_diff(utc - self.utc_ns));
+        u128::from(elapsed).abs_diff(active.as_nanos()) <= u128::from(MAX_STEP_NS)
+            && delta <= MAX_STEP_NS
+            && self
+                .estimated_error_ns
+                .max(prior.estimated_error_ns)
+                .saturating_add(delta)
+                <= MAX_ERROR_NS
     }
     /// Require a recently completed span on this host. The end must agree
     /// with its boot-relative ingestion time to within the measured budget.
@@ -113,7 +159,6 @@ mod linux {
     use std::{
         fs,
         io::Read,
-        net::IpAddr,
         os::unix::fs::{FileTypeExt, MetadataExt},
         process::{Command, Stdio},
         time::Duration,
@@ -253,7 +298,7 @@ mod linux {
             let stratum: u8 = fields[3].parse().ok().filter(|s| (1..=14).contains(s))?;
             if fields[0] != "^"
                 || result.peers.iter().any(|(peer, _)| *peer == ip)
-                || result.peers.len() >= 8
+                || result.peers.len() >= MAX_SOURCES
             {
                 return None;
             }
@@ -390,6 +435,11 @@ mod linux {
             boot_ns: boot_now,
             utc_ns: utc_now,
             sampled_at,
+            selection: Selection {
+                socket,
+                leader: first.ip,
+                contributors: std::array::from_fn(|i| sources.peers.get(i).copied()),
+            },
         })
     }
 
@@ -463,10 +513,11 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn freshness_step_and_error_limits_are_independent() {
-        let utc = MIN_VALID_UTC_SECS * SECOND;
-        let good = ClockEvidence {
+    fn fixture() -> ClockEvidence {
+        let leader = "192.0.2.1".parse().unwrap();
+        let mut contributors = [None; MAX_SOURCES];
+        contributors[0] = Some((leader, 2));
+        ClockEvidence {
             sources: 1,
             nts_authenticated: true,
             reference_age_ns: 1,
@@ -479,9 +530,87 @@ mod tests {
             root_dispersion_ns: 3,
             estimated_error_ns: 15,
             boot_ns: 100,
-            utc_ns: utc,
+            utc_ns: MIN_VALID_UTC_SECS * SECOND,
             sampled_at: Instant::now(),
+            selection: Selection {
+                socket: (1, 2),
+                leader,
+                contributors,
+            },
+        }
+    }
+    #[test]
+    fn remeasurement_requires_continuity_and_two_valid_readings() {
+        let good = fixture();
+        let utc = good.utc_ns;
+        let later = |delay| ClockEvidence {
+            boot_ns: 100 + delay,
+            utc_ns: utc + delay,
+            sampled_at: good.sampled_at + std::time::Duration::from_nanos(delay),
+            ..good
         };
+        let fresh = later(SECOND);
+        let allowed =
+            |reading: ClockEvidence| reading.successor_at(&good, reading.boot_ns, reading.utc_ns);
+        assert!(!allowed(good));
+        assert!(!good.trusted_at(fresh.boot_ns, fresh.utc_ns));
+        assert!(allowed(fresh));
+        assert!(allowed(later(MAX_STAGE_NS)));
+        assert!(!allowed(later(MAX_STAGE_NS + 1)));
+        assert!(!allowed(ClockEvidence {
+            utc_ns: fresh.utc_ns + MAX_STEP_NS + 1,
+            ..fresh
+        }));
+        assert!(!allowed(ClockEvidence {
+            sampled_at: good.sampled_at,
+            ..fresh
+        }));
+        assert!(!allowed(ClockEvidence {
+            reference_age_ns: SECOND + 2,
+            ..fresh
+        }));
+        assert!(!allowed(ClockEvidence {
+            last_polls_received: false,
+            ..fresh
+        }));
+        assert!(!allowed(ClockEvidence {
+            nts_authenticated: false,
+            ..fresh
+        }));
+        let mut changed = fresh;
+        changed.selection.socket.1 += 1;
+        assert!(!allowed(changed));
+        changed = fresh;
+        changed.selection.contributors[0] = Some((changed.selection.leader, 3));
+        assert!(!allowed(changed));
+        changed = fresh;
+        changed.selection.leader = "192.0.2.4".parse().unwrap();
+        assert!(!allowed(changed));
+        let over_budget = ClockEvidence {
+            estimated_error_ns: MAX_ERROR_NS,
+            utc_ns: fresh.utc_ns + 1,
+            ..fresh
+        };
+        assert!(!allowed(over_budget));
+        assert!(!fresh.successor_at(
+            &ClockEvidence {
+                nts_authenticated: false,
+                ..good
+            },
+            fresh.boot_ns,
+            fresh.utc_ns
+        ));
+        assert!(!fresh.successor_at(
+            &good,
+            fresh.boot_ns + VALID_FOR_NS + 1,
+            fresh.utc_ns + VALID_FOR_NS + 1
+        ));
+        assert!(!serde_json::to_string(&fresh).unwrap().contains("192.0.2"));
+    }
+    #[test]
+    fn freshness_step_and_error_limits_are_independent() {
+        let good = fixture();
+        let utc = good.utc_ns;
         assert!(good.trusted_at(100, utc));
         assert!(good.covers_at(utc, utc, 100, 100, utc));
         assert!(!good.covers_at(utc + 1, utc, 100, 101, utc + 1));

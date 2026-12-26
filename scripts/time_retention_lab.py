@@ -1,6 +1,7 @@
 """Private Linux integration harness. Enter via test-time-retention.sh only."""
 import argparse
 from contextlib import contextmanager
+from http.client import HTTPSConnection
 import http.server
 import json
 import multiprocessing
@@ -38,7 +39,8 @@ def issue(root, names):
 
     key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
     openssl("req", "-x509", *key, "-days", "2", "-subj", f"/CN={root.name}",
-            "-keyout", "ca.key", "-addext", "basicConstraints=critical,CA:TRUE", "-out", "ca.pem")
+            "-keyout", "ca.key", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", "ca.pem")
     for name, ip in names.items():
         openssl("req", "-new", *key, "-subj", f"/CN={name}", "-keyout", f"{name}.key",
                 "-out", "request")
@@ -55,7 +57,7 @@ def setup():
     require(os.getpid() == 1 and os.path.ismount("/run/velox-full"), "use the namespace wrapper")
     require({iface for _, iface in socket.if_nameindex()} == {"lo"}, "network isolation")
     issue(TLS, {"receiver": "192.0.2.3", "sender": None, "other": None})
-    issue(NTS, {"clock": "192.0.2.1"})
+    issue(NTS, {"clock": "192.0.2.1,IP:192.0.2.4"})
     shutil.copyfile(TLS / "ca.pem", NTS / "wrong.pem")
     NTS.chmod(0o750)
     shutil.chown(NTS, group="_chrony")
@@ -73,7 +75,7 @@ def daemon(name, config):
     path = NTS / (name + ".conf")
     path.write_text(f"cmdport 0\npidfile /run/{name}/pid\nbindcmdaddress /run/{name}/chronyd.sock\n"
                     + config, encoding="ascii")
-    with subprocess.Popen(["chronyd", "-d", "-x", "-4", "-f", path], stderr=subprocess.PIPE) as proc:
+    with subprocess.Popen(["chronyd", "-d", "-x", "-4", "-f", path], stderr=subprocess.DEVNULL) as proc:
         try:
             wait_for(lambda: proc.poll() is None and (RUN / name / "chronyd.sock").is_socket(),
                      "chronyd startup")
@@ -87,7 +89,6 @@ def upstream():
     return daemon("upstream", """local stratum 2
 port 123
 allow 192.0.2.0/24
-bindaddress 192.0.2.1
 ntsservercert /run/velox-time/clock.pem
 ntsserverkey /run/velox-time/clock.key
 """)
@@ -96,7 +97,18 @@ ntsserverkey /run/velox-time/clock.key
 def client(mode="nts"):
     cert = "wrong.pem" if mode == "wrong-ca" else "ca.pem"
     auth = "" if mode == "plain" else "nts certset 1"
-    return daemon("chrony", f"""server 192.0.2.1 {auth} iburst minpoll 0 maxpoll 0
+    if mode == "biased":
+        auth += " offset 0.080"
+    extra = ""
+    if mode in ("mixed", "dual"):
+        # Two addresses of one lab server, not independent clocks. Force
+        # the negative control to combine an unauthenticated contributor.
+        second = auth if mode == "dual" else ""
+        extra = (f"server 192.0.2.4 {second} iburst minpoll 0 maxpoll 0\n"
+                 "minsources 2\ncombinelimit 100\n")
+        if mode == "mixed":
+            extra += "authselectmode ignore\n"
+    return daemon("chrony", f"""{extra}server 192.0.2.1 {auth} iburst minpoll 0 maxpoll 0
 bindacqaddress 192.0.2.2
 port 0
 nosystemcert
@@ -225,23 +237,51 @@ def selected():
     return sample if sample["time_trusted"] else None
 
 
-def send(seq, expire=False, slow_sync=False):
-    args = ["expire"] if expire else []
+def sender_command(seq, expire=False, slow_sync=False, recheck=False):
+    args = ["expire"] if expire else ["recheck"] if recheck else []
     # Delay completion of the probe's first real fsync. Limit tracing to
     # this child and discard it. No database or clock result is stubbed.
     prefix = ["strace", "-qq", "-e", "trace=fsync", "-o", "/dev/null",
               "--inject=fsync:delay_exit=350ms:when=1"] if slow_sync else []
-    return json.loads(run(*prefix, BIN / "retention_probe", str(seq), *args, cwd=OUT))
+    return [*prefix, BIN / "retention_probe", str(seq), *args]
 
 
-def attempt(seq, expected):
+def send(seq, **kwargs):
+    return json.loads(run(*sender_command(seq, **kwargs), cwd=OUT))
+
+
+def stop_during_staging(clock_client):
+    # Terminate only the isolated client we launched, after a successful
+    # preflight and before the intentionally slow journal fsync completes.
+    for seq in range(1100, 1110):
+        cmd = sender_command(seq, slow_sync=True, recheck=True)
+        with subprocess.Popen(cmd, cwd=OUT, stdout=subprocess.PIPE) as proc:
+            deadline = time.monotonic() + 10
+            while proc.poll() is None and time.monotonic() < deadline:
+                if any((OUT / "primary").glob(".pending-medium_window.ndjson.*")):
+                    clock_client.terminate()
+                    clock_client.wait(timeout=5)
+                    break
+                time.sleep(.005)
+            out, _ = proc.communicate(timeout=5)
+            result = json.loads(out)
+            if clock_client.poll() is not None:
+                store.require(result["result"] == "expired-after-stage", "clock loss during commit")
+                return result
+            store.require(result["result"] in {"local-only", "expired"}, "staging barrier missed")
+    raise RuntimeError("could not observe a staged transaction")
+
+
+def attempt(seq, expected, recheck=False, slow_sync=False):
     # An unavailable measurement may only produce a *different* local-only
     # observation. Never retry a staged delivery, regardless of its outcome.
     for index in range(10):
         result = send(100 * seq + index, expire=expected == "expired",
-                      slow_sync=expected == "expired-after-stage")
+                      slow_sync=slow_sync, recheck=recheck)
+        if expected == "local-only":
+            store.require(result["result"] == expected, "must keep untrusted probe local")
         if result["result"] == expected:
-            return result
+            return dict(result, observations=index + 1)
         store.require(result["result"] in {"local-only", "expired", "expired-after-stage"},
                       "unexpected probe outcome")
         time.sleep(.15)
@@ -262,6 +302,27 @@ def checkpoint(root, label, prior):
             "wire_bytes": size, **report}, head
 
 
+def reject_wrong_peer_and_binding():
+    # Same test CA, different client certificate. A valid chain alone is
+    # insufficient for admission. A valid identity cannot relabel a probe.
+    wire = store.wire_for(9000, 1_800_000_000_000_000_000, 3)
+    statuses = {}
+    for peer, expected, key in (("other", 403, store.delivery_id(wire)), ("sender", 409, "0" * 64)):
+        tls = ssl.create_default_context(cafile=TLS / "ca.pem")
+        tls.load_cert_chain(TLS / f"{peer}.pem", TLS / f"{peer}.key")
+        conn = HTTPSConnection("192.0.2.3", 4318, context=tls, timeout=4)
+        try:
+            conn.request("POST", "/v1/traces", body=wire, headers={
+                "Content-Type": "application/json", "X-Velox-Receipt": "commit-v1",
+                "X-Velox-Priority": "normal", "Idempotency-Key": key})
+            status = conn.getresponse().status
+            store.require(status == expected, "unexpected collector admission")
+            statuses[peer] = status
+        finally:
+            conn.close()
+    return statuses
+
+
 def faults():
     results = {}
     with upstream() as server:
@@ -274,19 +335,54 @@ def faults():
             results["wrong_ca"] = clock()
             store.require(not results["wrong_ca"]["time_trusted"], "wrong NTS CA")
         with client("plain"):
-            results["plain"] = wait_for(lambda: (s if (s := clock())["evidence"] else None),
-                                        "unauthenticated NTP")
+            def plain():
+                sample = clock()
+                data = sample["evidence"]
+                return sample if data and data["estimated_error_ns"] < 50_000_000 else None
+
+            results["plain"] = wait_for(plain, "unauthenticated NTP")
             store.require(not results["plain"]["time_trusted"]
                           and not results["plain"]["evidence"]["nts_authenticated"], "plain NTP")
             results["untrusted"] = attempt(1, "local-only")
+        with client("biased"):
+            def biased():
+                sample = clock()
+                data = sample["evidence"]
+                if (data and data["nts_authenticated"] and 75_000_000 < data["correction_ns"] < 85_000_000
+                        and data["estimated_error_ns"] - data["correction_ns"] < 50_000_000):
+                    return sample
+                return None
+
+            results["biased"] = wait_for(biased, "80 ms correction")
+            store.require(not results["biased"]["time_trusted"], "over-budget source accepted")
+        for mode in ("dual", "mixed"):
+            with client(mode):
+                def combined():
+                    sample = clock()
+                    data = sample["evidence"]
+                    if (data and data["sources"] == 2 and data["last_polls_received"]
+                            and data["estimated_error_ns"] < 50_000_000):
+                        if mode == "mixed" or sample["time_trusted"]:
+                            return sample
+                    return None
+
+                pair = results[mode] = wait_for(combined, f"two sources ({mode})")
+                store.require(pair["evidence"]["nts_authenticated"] == (mode == "dual")
+                              and pair["time_trusted"] == (mode == "dual"), "combined trust")
+        with client() as clock_client:
+            wait_for(selected, "NTS before interruption")
+            with receiver(ROOT):
+                results["interrupted_clock"] = stop_during_staging(clock_client)
         with client():
             results["synced"] = wait_for(selected, "local NTS")
             with receiver(ROOT):
+                results["denials"] = reject_wrong_peer_and_binding()
                 results["first"] = attempt(2, "accepted")
                 results["expired"] = attempt(3, "expired")
-                results["slow_storage"] = attempt(9, "expired-after-stage")
+                results["slow_storage"] = attempt(9, "expired-after-stage", slow_sync=True)
+                results["remeasured"] = attempt(10, "accepted", recheck=True, slow_sync=True)
             results["first_archive"], anchor = checkpoint(ROOT, "early", None)
-            store.require(anchor[0] == 1 and results["first_archive"]["clock_expired"] >= 1,
+            store.require(anchor[0] == 2 and results["first_archive"]["clock_expired"] >= 2,
                           "wrong initial count or missing expiry")
             server.terminate()
             server.wait(timeout=5)
@@ -308,7 +404,7 @@ def faults():
                 results[fault or "recovered"] = attempt(i, expected)
     results["restored"], _ = checkpoint(ROOT, "late", anchor)
     r = results["restored"]
-    store.require((r["accepted_matched"], r["unknown_stored"], r["unknown_absent"]) == (2, 2, 1),
+    store.require((r["accepted_matched"], r["unknown_stored"], r["unknown_absent"]) == (3, 2, 1),
                   "unexpected crash reconciliation")
     store.verify_snapshot(OUT / "early", results["first_archive"]["snapshot_sha256"])
     return results
@@ -347,14 +443,15 @@ def soak(seconds):
     accepted = local = expired = after_stage = lost_receipt = 0
     current = ROOT
     switched = None
-    with upstream(), client(), (OUT / "samples.jsonl").open("xb") as log:
+    with upstream() as reference, client() as observer, (OUT / "samples.jsonl").open("xb") as log:
         wait_for(selected, "initial NTS")
         with receiver(ROOT):
-            first = attempt(0, "accepted")
+            first = attempt(0, "accepted", recheck=True)
             accepted += 1
         start = time.monotonic_ns()
         boot = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
         first_copy, anchor = checkpoint(current, "initial", None)
+        after_stage = first_copy["clock_expired"]
         initial = anchor
         due = period
         seq = 100
@@ -366,7 +463,7 @@ def soak(seconds):
                     remaining = min(due, end) - (time.monotonic_ns() - start) / 1e9
                     if remaining > 0:
                         time.sleep(remaining)
-                    result = send(seq)
+                    result = send(seq, recheck=True)
                     seq += 1
                     elapsed = (time.monotonic_ns() - start) / 1e9
                     state = result["result"]
@@ -383,6 +480,7 @@ def soak(seconds):
                     if elapsed >= end:
                         break
             label = f"checkpoint-{end}"
+            store.require(reference.poll() is None and observer.poll() is None, "time service stopped")
             report, anchor = checkpoint(current, label, anchor)
             store.require(report["accepted_matched"] == accepted
                           and report["committed"] == accepted + report["unknown_stored"]
@@ -405,6 +503,7 @@ def soak(seconds):
         store.require(active >= seconds * 10**9 and accepted > 1, "incomplete observation")
     return {"first": first, "first_archive": first_copy, "checkpoints": checkpoints,
             "summary": {"active_ns": active, "boottime_ns": elapsed_boot, "period_seconds": period,
+                        "fresh_post_stage_measurement": True,
                         "requested_seconds": seconds, "accepted": accepted, "local_only": local,
                         "expired": expired, "expired_after_stage": after_stage,
                         "lost_receipts": lost_receipt, "restored_at_seconds": switched,

@@ -82,13 +82,22 @@ def delivery_id(wire):
     return h.hexdigest()
 
 
+def binding_for(seq, ident, wire):
+    return {"version": 1, "sequence": seq, "deliveryId": ident, "count": 2,
+            "endpointSha256": digest(ENDPOINT.encode()), "wireSha256": digest(wire)}
+
+
 def commit(previous, seq, ident, wire, client):
     require(isinstance(client, str) and DIGEST.fullmatch(client), "invalid client pin")
     require(delivery_id(wire) == ident, "wrong delivery id")
-    binding = {"version": 1, "sequence": seq, "deliveryId": ident, "count": 2,
-               "endpointSha256": digest(ENDPOINT.encode()), "wireSha256": digest(wire)}
+    binding = binding_for(seq, ident, wire)
     head = digest(canonical([previous, client, binding]))
     return head, canonical({"veloxCommit": dict(binding, chainSha256=head)})
+
+
+def journal_binding(wire, receipt):
+    return {"count": 2, "wire_sha256": digest(wire), "endpoint_sha256": digest(ENDPOINT.encode()),
+            "response_sha256": digest(receipt)}
 
 
 def check_path(path, directory=False):
@@ -126,9 +135,7 @@ def scan(db, checkpoint=None):
         require(head == saved, "broken chain")
         if checkpoint == (seq, head):
             matched = True
-        records[ident] = {"count": 2, "wire_sha256": digest(wire),
-                          "endpoint_sha256": digest(ENDPOINT.encode()),
-                          "response_sha256": digest(receipt)}
+        records[ident] = journal_binding(wire, receipt)
     require(matched, "checkpoint missing or changed")
     return (len(records), head), size, records
 
@@ -140,6 +147,8 @@ class Archive:
 
     def retain(self, ident, wire, client):
         """Return receipt bytes only after SQLite reports a successful commit."""
+        require(isinstance(ident, str) and DIGEST.fullmatch(ident)
+                and isinstance(wire, bytes) and 0 < len(wire) <= MAX_WIRE, "invalid delivery")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             previous = self.db.execute(
@@ -147,10 +156,9 @@ class Archive:
             if previous:
                 seq, saved, peer, head = previous
                 require((wire, client) == (saved, peer), "delivery conflict")
-                return canonical({"veloxCommit": {
-                    "version": 1, "sequence": seq, "deliveryId": ident, "count": 2,
-                    "endpointSha256": digest(ENDPOINT.encode()), "wireSha256": digest(wire),
-                    "chainSha256": head}})
+                receipt = canonical({"veloxCommit": dict(binding_for(seq, ident, wire), chainSha256=head)})
+                require(self.records.get(ident) == journal_binding(wire, receipt), "changed receipt")
+                return receipt
             count, root = self.checkpoint
             if count >= MAX_ROWS or self.size + len(wire) > MAX_BYTES:
                 raise OverflowError("archive full")
@@ -159,9 +167,7 @@ class Archive:
                             (count + 1, ident, wire, client, head))
         self.checkpoint = (count + 1, head)
         self.size += len(wire)
-        self.records[ident] = {"count": 2, "wire_sha256": digest(wire),
-                               "endpoint_sha256": digest(ENDPOINT.encode()),
-                               "response_sha256": digest(receipt)}
+        self.records[ident] = journal_binding(wire, receipt)
         return receipt
 
     def snapshot(self, dest):
@@ -259,21 +265,29 @@ def reconcile(records, report):
     expected_classes = {f"{name}.ndjson" for name in (
         "security_audit", "critical_dcas_sotif", "ota_transition", "medium_window",
         "short_raw", "audit_long")}
-    require(report["automatic_replay"] is False and len(report["classes"]) == len(expected_classes),
+    require(set(report) == {"automatic_replay", "classes"} and report["automatic_replay"] is False
+            and isinstance(report["classes"], list) and len(report["classes"]) == len(expected_classes),
             "incomplete journal")
     seen = set()
     accepted = unresolved = missing = expired = 0
     for group in report["classes"]:
         name = group["class"]
-        require(name in expected_classes and group["uncommitted_files"] == 0
-                and group["uncommitted_bytes"] == 0, "unexpected journal class or temporary write")
+        require(set(group) == {"class", "attempts", "uncommitted_files", "uncommitted_bytes"}
+                and name in expected_classes and isinstance(group["attempts"], list)
+                and len(group["attempts"]) <= 4096
+                and all(type(group[k]) is int and group[k] == 0
+                        for k in ("uncommitted_files", "uncommitted_bytes")),
+                "unexpected journal class or temporary write")
         expected_classes.remove(name)
         for item in group["attempts"]:
             ident = item["delivery_id"]
-            require(name == "medium_window.ndjson" and DIGEST.fullmatch(ident)
+            require(set(item) == {"delivery_id", "count", "state", "wire_sha256", "endpoint_sha256",
+                                  "response_sha256", "primary_file"}
+                    and name == "medium_window.ndjson" and DIGEST.fullmatch(ident)
                     and ident not in seen and item["primary_file"] == f".http-v1-{name}-{ident}"
                     and item["endpoint_sha256"] == digest(ENDPOINT.encode())
-                    and DIGEST.fullmatch(item["wire_sha256"]) and item["count"] == 2,
+                    and DIGEST.fullmatch(item["wire_sha256"])
+                    and type(item["count"]) is int and item["count"] == 2,
                     "wrong sender binding")
             seen.add(ident)
             saved = records.get(ident)
