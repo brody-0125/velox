@@ -1,7 +1,7 @@
 //! Local Linux NTS evidence for non-real-time observers. No clock adjustments,
 //! network fallback, user-supplied daemon address or time-server identifiers in logs.
 use super::{VehicleOsAdapter, MIN_VALID_UTC_SECS};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub const MAX_ERROR_NS: u64 = 50_000_000;
 const MAX_AGE_NS: u64 = 300_000_000_000;
@@ -15,6 +15,9 @@ pub struct ClockEvidence {
     sources: usize,
     nts_authenticated: bool,
     reference_age_ns: u64,
+    oldest_sample_upper_ns: u64,
+    last_polls_received: bool,
+    max_source_error_ns: u64,
     bracket_ns: u64,
     correction_ns: u64,
     root_delay_ns: u64,
@@ -24,6 +27,8 @@ pub struct ClockEvidence {
     boot_ns: u64,
     #[serde(skip)]
     utc_ns: u64,
+    #[serde(skip)]
+    sampled_at: Instant,
 }
 impl ClockEvidence {
     fn trusted_at(&self, boot: u64, utc: u64) -> bool {
@@ -35,29 +40,35 @@ impl ClockEvidence {
         };
         self.sources > 0
             && self.nts_authenticated
+            && self.last_polls_received
             && elapsed <= VALID_FOR_NS
             && elapsed.abs_diff(wall) <= MAX_STEP_NS
             && self.bracket_ns <= MAX_BRACKET_NS
             && self.reference_age_ns.saturating_add(elapsed) <= MAX_AGE_NS
+            && self.oldest_sample_upper_ns.saturating_add(elapsed) <= MAX_AGE_NS
             && self
                 .estimated_error_ns
                 .saturating_add(elapsed.abs_diff(wall))
                 <= MAX_ERROR_NS
             && self.utc_ns / SECOND >= MIN_VALID_UTC_SECS
     }
+    // Linux CLOCK_BOOTTIME includes suspend. Instant (CLOCK_MONOTONIC)
+    // does not. A wall/boot comparison alone can miss a short suspend.
+    fn current_pair(&self) -> Option<(u64, u64)> {
+        let boot = VehicleOsAdapter::read_boottime_ns().ok()?;
+        let utc = utc_ns()?;
+        let active = u64::try_from(self.sampled_at.elapsed().as_nanos()).ok()?;
+        (boot.checked_sub(self.boot_ns)?.abs_diff(active) <= MAX_STEP_NS).then_some((boot, utc))
+    }
     pub fn trusted_now(&self) -> bool {
-        match (VehicleOsAdapter::read_boottime_ns(), utc_ns()) {
-            (Ok(boot), Some(utc)) => self.trusted_at(boot, utc),
-            _ => false,
-        }
+        self.current_pair()
+            .is_some_and(|(boot, utc)| self.trusted_at(boot, utc))
     }
     /// Require a recently completed span on this host. The end must agree
     /// with its boot-relative ingestion time to within the measured budget.
     pub fn covers_span(&self, start: u64, end: u64, ingest: u64) -> bool {
-        match (VehicleOsAdapter::read_boottime_ns(), utc_ns()) {
-            (Ok(boot), Some(utc)) => self.covers_at(start, end, ingest, boot, utc),
-            _ => false,
-        }
+        self.current_pair()
+            .is_some_and(|(boot, utc)| self.covers_at(start, end, ingest, boot, utc))
     }
     fn covers_at(&self, start: u64, end: u64, ingest: u64, boot: u64, utc: u64) -> bool {
         if !self.trusted_at(boot, utc) || start > end || end > utc || ingest > boot {
@@ -105,7 +116,7 @@ mod linux {
         net::IpAddr,
         os::unix::fs::{FileTypeExt, MetadataExt},
         process::{Command, Stdio},
-        time::{Duration, Instant},
+        time::Duration,
     };
     const CLIENT: &str = "/usr/bin/chronyc";
     const SOCKET: &str = "/run/chrony/chronyd.sock";
@@ -114,7 +125,7 @@ mod linux {
         let m = fs::symlink_metadata(path).ok()?;
         (m.uid() == owner && m.mode() & 0o022 == 0 && !m.is_symlink()).then_some(m)
     }
-    fn local_source() -> Option<()> {
+    fn local_source() -> Option<(u64, u64)> {
         for path in ["/", "/usr", "/usr/bin", "/etc", "/run"] {
             if !protected(path, 0)?.is_dir() {
                 return None;
@@ -138,7 +149,7 @@ mod linux {
                 matches!(fields.next(), Some("_chrony" | "chrony"))
                     && fields.nth(1).and_then(|s| s.parse::<u32>().ok()) == Some(owner)
             }))
-        .then_some(())
+        .then_some((m.dev(), m.ino()))
     }
 
     // Short, CPU-independent timeout. Read only bounded, noninteractive local reports.
@@ -192,6 +203,7 @@ mod linux {
     #[derive(PartialEq, Debug)]
     struct Tracking {
         ip: IpAddr,
+        stratum: u8,
         reference: u64,
         correction: u64,
         delay: u64,
@@ -199,30 +211,36 @@ mod linux {
     }
     fn tracking(text: &str) -> Option<Tracking> {
         let fields: Vec<_> = text.trim_end().split(',').collect();
-        if fields.len() != 14
-            || !matches!(fields[2].parse::<u8>(), Ok(2..=15))
-            || fields[13] != "Normal"
-        {
-            return None;
-        }
-        let ip: IpAddr = fields[1].parse().ok()?;
-        if ip.is_unspecified() || ip.is_loopback() {
+        if fields.len() != 14 || fields[13] != "Normal" {
             return None;
         }
         Some(Tracking {
-            ip,
+            ip: source_address(fields[1])?,
+            stratum: fields[2].parse().ok().filter(|s| (2..=15).contains(s))?,
             reference: ns(fields[3])?,
             correction: ns(fields[4].strip_prefix('-').unwrap_or(fields[4]))?,
             delay: ns(fields[10])?,
             dispersion: ns(fields[11])?,
         })
     }
-    fn contributors(text: &str, selected: IpAddr) -> Option<Vec<IpAddr>> {
-        let mut ips = Vec::new();
+    fn source_address(text: &str) -> Option<IpAddr> {
+        let ip = text.parse::<IpAddr>().ok()?.to_canonical();
+        (!ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast()).then_some(ip)
+    }
+
+    #[derive(Default)]
+    struct Contributors {
+        peers: Vec<(IpAddr, u8)>,
+        missed_poll: bool,
+        oldest_ns: u64,
+        max_error_ns: u64,
+    }
+    fn contributors(text: &str, selected: &Tracking) -> Option<Contributors> {
+        let mut result = Contributors::default();
         let mut chosen = false;
         for line in text.lines() {
             let fields: Vec<_> = line.split(',').collect();
-            if fields.len() < 4 {
+            if fields.len() != 10 {
                 return None;
             }
             if !matches!(fields[1], "*" | "+") {
@@ -231,31 +249,47 @@ mod linux {
                 }
                 continue;
             }
-            let ip: IpAddr = fields[2].parse().ok()?;
+            let ip = source_address(fields[2])?;
+            let stratum: u8 = fields[3].parse().ok().filter(|s| (1..=14).contains(s))?;
             if fields[0] != "^"
-                || ip.is_loopback()
-                || ip.is_unspecified()
-                || ips.contains(&ip)
-                || ips.len() >= 8
+                || result.peers.iter().any(|(peer, _)| *peer == ip)
+                || result.peers.len() >= 8
             {
                 return None;
             }
             if fields[1] == "*" {
-                if chosen || ip != selected {
+                if chosen || ip != selected.ip || stratum + 1 != selected.stratum {
                     return None;
                 }
                 chosen = true;
             }
-            ips.push(ip);
+            // chronyc -c sources: octal reach, whole seconds since the last
+            // good sample, adjusted offset, measured offset, root distance.
+            let reach = fields[5];
+            let age = fields[6];
+            if reach.len() > 3 || !reach.bytes().chain(age.bytes()).all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            result.missed_poll |= u8::from_str_radix(reach, 8).ok()? & 1 == 0;
+            let upper = age
+                .parse::<u64>()
+                .ok()?
+                .checked_add(1)?
+                .checked_mul(SECOND)?;
+            let adjusted = ns(fields[7].strip_prefix('-').unwrap_or(fields[7]))?;
+            let error = adjusted.checked_add(ns(fields[9])?)?;
+            result.oldest_ns = result.oldest_ns.max(upper);
+            result.max_error_ns = result.max_error_ns.max(error);
+            result.peers.push((ip, stratum));
         }
-        ips.sort();
-        chosen.then_some(ips)
+        result.peers.sort();
+        chosen.then_some(result)
     }
 
-    fn nts(auth: &str, ip: IpAddr, packet: &str) -> bool {
+    fn nts(auth: &str, ip: IpAddr, stratum: u8, packet: &str) -> bool {
         let mut modes = auth.lines().filter_map(|line| {
             let mut fields = line.split(',');
-            (fields.next()?.parse::<IpAddr>().ok()? == ip)
+            (source_address(fields.next()?)? == ip)
                 .then(|| fields.next())
                 .flatten()
         });
@@ -269,7 +303,7 @@ mod linux {
         };
         let address = field("Remote address").and_then(|s| {
             let mut words = s.split_ascii_whitespace();
-            let ip = words.next()?.parse::<IpAddr>().ok()?;
+            let ip = source_address(words.next()?)?;
             // chronyc 4.8 also renders a parenthesized eight-digit reference ID.
             if let Some(word) = words.next() {
                 let id = word.strip_prefix('(')?.strip_suffix(')')?;
@@ -285,6 +319,7 @@ mod linux {
         modes.next() == Some("NTS")
             && modes.next().is_none()
             && address == Some(ip)
+            && field("Stratum").and_then(|s| s.parse().ok()) == Some(stratum)
             && field("Leap status") == Some("Normal")
             && field("Mode") == Some("Server")
             && field("NTP tests") == Some("111 111 1111")
@@ -292,45 +327,61 @@ mod linux {
     }
 
     pub(super) fn measure() -> Option<ClockEvidence> {
-        local_source()?;
+        let socket = local_source()?;
         let start = Instant::now();
         let boot = VehicleOsAdapter::read_boottime_ns().ok()?;
         let utc = utc_ns()?;
         let first = tracking(&report(&["-c", "tracking"], start)?)?;
-        let sources = contributors(&report(&["-c", "sources"], start)?, first.ip)?;
+        let sources = contributors(&report(&["-c", "sources"], start)?, &first)?;
         let auth = report(&["-c", "authdata"], start)?;
         let mut authenticated = true;
-        for &ip in &sources {
+        for &(ip, stratum) in &sources.peers {
             let packet = report(&["ntpdata", &ip.to_string()], start)?;
-            authenticated &= nts(&auth, ip, &packet);
+            authenticated &= nts(&auth, ip, stratum, &packet);
         }
-        if sources != contributors(&report(&["-c", "sources"], start)?, first.ip)? {
+        let after = contributors(&report(&["-c", "sources"], start)?, &first)?;
+        if sources.peers != after.peers {
             return None;
         }
         let last = tracking(&report(&["-c", "tracking"], start)?)?;
-        if first.ip != last.ip || first.reference != last.reference {
+        if first.ip != last.ip
+            || first.reference != last.reference
+            || first.stratum != last.stratum
+            || socket != local_source()?
+        {
             return None;
         }
         let utc_now = utc_ns()?;
         let boot_now = VehicleOsAdapter::read_boottime_ns().ok()?;
+        let sampled_at = Instant::now();
         let bracket = boot_now.checked_sub(boot)?;
-        if bracket.abs_diff(utc_now.checked_sub(utc)?) > MAX_STEP_NS {
+        let active = u64::try_from(sampled_at.checked_duration_since(start)?.as_nanos()).ok()?;
+        if bracket.abs_diff(utc_now.checked_sub(utc)?) > MAX_STEP_NS
+            || bracket.abs_diff(active) > MAX_STEP_NS
+        {
             return None;
         }
         let correction = first.correction.max(last.correction);
         let delay = first.delay.max(last.delay);
         let dispersion = first.dispersion.max(last.dispersion);
-        // Chrony's root-distance estimate plus current correction, the entire
-        // sampling bracket and a conservative 1 ns for each decimal conversion.
+        // Never let a good aggregate hide an out-of-budget contributor.
+        let max_source_error_ns = sources.max_error_ns.max(after.max_error_ns);
         let error = correction
             .checked_add(delay.div_ceil(2))?
             .checked_add(dispersion)?
+            .max(max_source_error_ns)
             .checked_add(bracket)?
             .checked_add(3)?;
         Some(ClockEvidence {
-            sources: sources.len(),
+            sources: sources.peers.len(),
             nts_authenticated: authenticated,
             reference_age_ns: utc_now.checked_sub(last.reference)?,
+            oldest_sample_upper_ns: sources
+                .oldest_ns
+                .max(after.oldest_ns)
+                .checked_add(bracket)?,
+            last_polls_received: !sources.missed_poll && !after.missed_poll,
+            max_source_error_ns,
             bracket_ns: bracket,
             correction_ns: correction,
             root_delay_ns: delay,
@@ -338,6 +389,7 @@ mod linux {
             estimated_error_ns: error,
             boot_ns: boot_now,
             utc_ns: utc_now,
+            sampled_at,
         })
     }
 
@@ -347,32 +399,64 @@ mod linux {
         #[test]
         fn rejects_bad_selection_precision_and_unauthenticated_contributors() {
             let row="12345678,192.0.2.3,3,1798277801.275269616,-0.002000000,0,0,0,0,0,0.002000000,0.001000000,1.0,Normal";
-            let ip = tracking(row).unwrap().ip;
+            let reference = tracking(row).unwrap();
+            let ip = reference.ip;
             assert!(tracking(&row.replace("Normal", "Not synchronised")).is_none());
             for malformed in ["NaN", "-0.1", "0.0000000001", "0.0e8", "18446744074.0"] {
                 assert!(ns(malformed).is_none());
             }
-            assert_eq!(
-                contributors("^,*,192.0.2.3,2\n^,+,192.0.2.4,1", ip)
-                    .unwrap()
-                    .len(),
-                2
-            );
-            assert!(contributors("^,*,192.0.2.4,2", ip).is_none());
-            assert!(contributors("^,*,192.0.2.3,2\n#, +,local,1\n#,+,local,1", ip).is_none());
-            let data="Remote address : 192.0.2.3\nAuthenticated : Yes\nMode : Server\nLeap status : Normal\nNTP tests : 111 111 1111";
+            let data="Remote address : 192.0.2.3\nAuthenticated : Yes\nStratum : 2\nMode : Server\nLeap status : Normal\nNTP tests : 111 111 1111";
             let auth = "192.0.2.3,NTS,1";
-            assert!(nts(auth, ip, data));
+            assert!(nts(auth, ip, 2, data));
+            assert!(!nts(auth, ip, 3, data));
             assert!(nts(
                 auth,
                 ip,
+                2,
                 &data.replace("192.0.2.3", "192.0.2.3 (C0000203)")
             ));
-            assert!(!nts(auth, ip, &data.replace("192.0.2.3", "192.0.2.3 BAD")));
-            assert!(!nts("192.0.2.3,-,1", ip, data));
-            assert!(!nts(auth, ip, &data.replace("Yes", "No")));
-            assert!(!nts(auth, ip, &data.replace("192.0.2.3", "192.0.2.4")));
-            assert!(!nts(auth, ip, &format!("{data}\nAuthenticated : Yes")));
+            assert!(!nts(
+                auth,
+                ip,
+                2,
+                &data.replace("192.0.2.3", "192.0.2.3 BAD")
+            ));
+            assert!(!nts("192.0.2.3,-,1", ip, 2, data));
+            assert!(!nts(auth, ip, 2, &data.replace("Yes", "No")));
+            assert!(!nts(auth, ip, 2, &data.replace("192.0.2.3", "192.0.2.4")));
+            assert!(!nts(auth, ip, 2, &format!("{data}\nAuthenticated : Yes")));
+        }
+        #[test]
+        fn checks_each_combined_sample_even_when_the_selected_one_is_recent() {
+            let reference = tracking("C0000203,192.0.2.3,3,1798277801.275269616,-0.002000000,0,0,0,0,0,0.002000000,0.001000000,1.0,Normal").unwrap();
+            let rows = "^,*,192.0.2.3,2,6,377,0,0.0001,0.0001,0.0002\n^,+,192.0.2.4,1,6,017,299,-0.039,0.01,0.011000001";
+            let samples = contributors(rows, &reference).unwrap();
+            assert_eq!(samples.peers.len(), 2);
+            assert_eq!(samples.oldest_ns, 300 * SECOND);
+            assert_eq!(samples.max_error_ns, MAX_ERROR_NS + 1);
+            assert!(!samples.missed_poll);
+            for lost in ["376", "0"] {
+                assert!(
+                    contributors(&rows.replace("017", lost), &reference)
+                        .unwrap()
+                        .missed_poll
+                );
+            }
+            for (field, bad) in [
+                ("017", "078"),
+                ("377", "400"),
+                ("299", "-1"),
+                ("299", "18446744074"),
+                ("0.011000001", "nan"),
+                ("0.011000001", "-1.0"),
+                ("^,+", "#,+"),
+                ("3,2,6", "3,3,6"),
+                ("192.0.2.4", "::ffff:127.0.0.1"),
+                ("192.0.2.4", "192.0.2.3"),
+                ("192.0.2.3", "192.0.2.5"),
+            ] {
+                assert!(contributors(&rows.replace(field, bad), &reference).is_none());
+            }
         }
     }
 }
@@ -386,6 +470,9 @@ mod tests {
             sources: 1,
             nts_authenticated: true,
             reference_age_ns: 1,
+            oldest_sample_upper_ns: SECOND,
+            last_polls_received: true,
+            max_source_error_ns: 0,
             bracket_ns: 10,
             correction_ns: 1,
             root_delay_ns: 2,
@@ -393,6 +480,7 @@ mod tests {
             estimated_error_ns: 15,
             boot_ns: 100,
             utc_ns: utc,
+            sampled_at: Instant::now(),
         };
         assert!(good.trusted_at(100, utc));
         assert!(good.covers_at(utc, utc, 100, 100, utc));
@@ -426,7 +514,21 @@ mod tests {
         assert!(!good.trusted_at(99, utc));
         assert!(!good.trusted_at(100, utc + MAX_STEP_NS + 1));
         assert!(!good.trusted_at(101 + VALID_FOR_NS, utc + 1 + VALID_FOR_NS));
+        let last = ClockEvidence {
+            oldest_sample_upper_ns: MAX_AGE_NS,
+            ..good
+        };
+        assert!(last.trusted_at(100, utc));
+        assert!(!last.trusted_at(101, utc + 1));
         for bad in [
+            ClockEvidence {
+                last_polls_received: false,
+                ..good
+            },
+            ClockEvidence {
+                oldest_sample_upper_ns: MAX_AGE_NS + 1,
+                ..good
+            },
             ClockEvidence {
                 nts_authenticated: false,
                 ..good

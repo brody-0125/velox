@@ -4,6 +4,54 @@ use velox_bridge::{
 };
 use velox_spool::DeliveryState;
 
+#[test]
+fn commit_profile_requires_one_canonical_receipt_bound_to_the_staged_batch() {
+    let dir = root();
+    let mut queue = PersistentTelemetryQueue::new(dir.join("p"), dir.join("f"));
+    let batch = [json!({"key":"telemetry/demo", "event":{"sequence":1}})];
+    let pending = queue
+        .stage_http(SpoolClass::MediumWindow, &batch, b"endpoint", b"wire")
+        .unwrap()
+        .unwrap();
+    let good = json!({"veloxCommit": {
+        "version":1, "sequence":4, "chainSha256":"a".repeat(64),
+        "deliveryId":pending.id(), "count":1, "wireSha256":pending.wire_sha256(),
+        "endpointSha256":pending.endpoint_sha256()
+    }});
+    let valid = |value: &Value| {
+        let bytes = serde_json::to_vec(value).unwrap();
+        receipt::check_commit(&bytes, value, &pending).is_ok()
+    };
+    assert!(valid(&good));
+    assert!(!valid(&json!({})));
+    assert!(!valid(
+        &json!({"partialSuccess":{"errorMessage":"warning"}, "veloxCommit":good["veloxCommit"]})
+    ));
+    for (key, bad) in [
+        ("count", json!(2)),
+        ("deliveryId", json!("0".repeat(64))),
+        ("endpointSha256", json!(pending.wire_sha256())),
+        ("wireSha256", json!(pending.id())),
+        ("sequence", json!(0)),
+        ("sequence", json!("1")),
+        ("chainSha256", json!("A".repeat(64))),
+        ("version", json!(2)),
+        ("extra", json!(true)),
+    ] {
+        let mut changed = good.clone();
+        changed["veloxCommit"][key] = bad;
+        assert!(!valid(&changed));
+    }
+    assert!(
+        receipt::check_commit(&serde_json::to_vec_pretty(&good).unwrap(), &good, &pending).is_err()
+    );
+    assert_eq!(
+        queue.delivery_ledger(SpoolClass::MediumWindow).unwrap()[0].state,
+        DeliveryState::Unknown
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn local_mutual_tls_requires_client_identity_and_off_host_rejects_unmeasured_time() {

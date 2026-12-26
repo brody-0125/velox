@@ -11,6 +11,8 @@ const MAX_ENTRIES: usize = 4096;
 pub enum DeliveryState {
     #[serde(rename = "delivery-unknown")]
     Unknown,
+    #[serde(rename = "clock-expired")]
+    ClockExpired,
     #[serde(rename = "http-accepted")]
     Accepted,
 }
@@ -46,6 +48,15 @@ impl PendingDelivery {
     pub fn id(&self) -> &str {
         &self.binding.delivery_id
     }
+    pub fn wire_sha256(&self) -> &str {
+        &self.binding.wire_sha256
+    }
+    pub fn endpoint_sha256(&self) -> &str {
+        &self.binding.endpoint_sha256
+    }
+    pub fn count(&self) -> usize {
+        self.binding.count
+    }
 }
 
 pub(super) fn prefix(class: SpoolClass) -> String {
@@ -78,7 +89,12 @@ fn receipt(binding: &Binding) -> io::Result<Value> {
     )
 }
 
-fn unknown(binding: &Binding, index: usize, event: &Value) -> io::Result<Value> {
+fn retained(
+    binding: &Binding,
+    index: usize,
+    event: &Value,
+    state: DeliveryState,
+) -> io::Result<Value> {
     let mut row = event.clone();
     let obj = row.as_object_mut().ok_or_else(invalid)?;
     if obj.len() != 2
@@ -87,11 +103,16 @@ fn unknown(binding: &Binding, index: usize, event: &Value) -> io::Result<Value> 
     {
         return Err(invalid());
     }
-    obj.insert("delivery".into(), json!(DeliveryState::Unknown));
+    obj.insert("delivery".into(), json!(state));
     obj.insert("binding".into(), json!(binding));
     obj.insert(
         "binding_sha256".into(),
-        json!(digest(&serde_json::to_vec(binding)?)),
+        json!(digest(&match state {
+            // Maintain the checksum of existing v1 unknown records.
+            DeliveryState::Unknown => serde_json::to_vec(binding)?,
+            DeliveryState::ClockExpired => serde_json::to_vec(&(state, binding))?,
+            DeliveryState::Accepted => return Err(invalid()),
+        })),
     );
     obj.insert("index".into(), json!(index));
     Ok(row)
@@ -121,7 +142,7 @@ impl PersistentTelemetryQueue {
         let mut rows = events
             .iter()
             .enumerate()
-            .map(|(index, event)| unknown(&binding, index, event))
+            .map(|(index, event)| retained(&binding, index, event, DeliveryState::Unknown))
             .collect::<io::Result<Vec<_>>>()?;
         let bytes = encode_lines(&rows, self.policy.max_file_bytes)?;
         let dir = self.primary_dir.clone();
@@ -199,6 +220,20 @@ impl PersistentTelemetryQueue {
         if !is_digest(&response_sha256) {
             return Err(invalid());
         }
+        self.finish_http(pending, Some(response_sha256))
+    }
+
+    /// Only before the first HTTP execution. Preserve the full payload and
+    /// the duplicate barrier when fsync outlives the time authorization.
+    pub fn expire_http_before_send(&mut self, pending: PendingDelivery) -> io::Result<()> {
+        self.finish_http(pending, None)
+    }
+
+    fn finish_http(
+        &mut self,
+        pending: PendingDelivery,
+        response_sha256: Option<String>,
+    ) -> io::Result<()> {
         let PendingDelivery {
             class,
             binding,
@@ -206,18 +241,26 @@ impl PersistentTelemetryQueue {
         } = pending;
         let dir = self.primary_dir.clone();
         let _lock = lock_directory(&dir)?;
-        let (stored, state) = self.read_delivery(class, &path)?;
+        let (stored, state, events) = self.read_delivery(class, &path)?;
         if path.parent() != Some(dir.as_path())
             || binding != stored
             || state != DeliveryState::Unknown
         {
             return Err(invalid());
         }
-        let acknowledged = Binding {
-            response_sha256: Some(response_sha256),
-            ..binding
+        let rows = if response_sha256.is_some() {
+            vec![receipt(&Binding {
+                response_sha256,
+                ..binding
+            })?]
+        } else {
+            events
+                .iter()
+                .enumerate()
+                .map(|(index, event)| retained(&binding, index, event, DeliveryState::ClockExpired))
+                .collect::<io::Result<Vec<_>>>()?
         };
-        let bytes = encode_lines(&[receipt(&acknowledged)?], self.policy.max_file_bytes)?;
+        let bytes = encode_lines(&rows, self.policy.max_file_bytes)?;
         self.put(class, &dir, &path, &bytes, true)
             .map_err(|e| e.error)
     }
@@ -239,7 +282,7 @@ impl PersistentTelemetryQueue {
                 return Err(invalid());
             }
             let path = entry.path();
-            let (binding, state) = self.read_delivery(class, &path)?;
+            let (binding, state, _) = self.read_delivery(class, &path)?;
             records.push(DeliveryRecord {
                 id: binding.delivery_id,
                 endpoint_sha256: binding.endpoint_sha256,
@@ -258,7 +301,7 @@ impl PersistentTelemetryQueue {
         &self,
         class: SpoolClass,
         path: &Path,
-    ) -> io::Result<(Binding, DeliveryState)> {
+    ) -> io::Result<(Binding, DeliveryState, Vec<Value>)> {
         let metadata = checked_file(path)?;
         if metadata.len() > self.policy.max_file_bytes {
             return Err(invalid());
@@ -300,13 +343,13 @@ impl PersistentTelemetryQueue {
                     return Err(invalid());
                 }
             }
-            DeliveryState::Unknown => {
+            DeliveryState::Unknown | DeliveryState::ClockExpired => {
                 if binding.response_sha256.is_some() || rows.len() != binding.count {
                     return Err(invalid());
                 }
                 for (index, row) in rows.iter_mut().enumerate() {
                     let event = json!({"key":row["key"],"event":row["event"]});
-                    if *row != unknown(&binding, index, &event)? {
+                    if *row != retained(&binding, index, &event, state)? {
                         return Err(invalid());
                     }
                     *row = event;
@@ -316,7 +359,7 @@ impl PersistentTelemetryQueue {
                 }
             }
         }
-        Ok((binding, state))
+        Ok((binding, state, rows))
     }
 }
 fn is_digest(value: &str) -> bool {

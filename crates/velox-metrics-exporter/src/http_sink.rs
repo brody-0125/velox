@@ -33,6 +33,7 @@ pub struct ResilientOtlpHttpSink {
     endpoint: Url,
     wire: WireFormat,
     off_host: bool,
+    commit_receipt: bool,
 }
 impl ResilientOtlpHttpSink {
     pub fn new(endpoint: &str, timeout_ms: u64, wire: WireFormat) -> Result<Self, SinkError> {
@@ -54,6 +55,25 @@ impl ResilientOtlpHttpSink {
         let identity =
             reqwest::Identity::from_pem(identity_pem).map_err(|_| SinkError::InvalidEndpoint)?;
         Self::build(endpoint, timeout_ms, wire, Some((ca, identity)))
+    }
+    /// Opt-in Velox commit-v1 profile. Require an mTLS peer to bind its
+    /// acknowledgement to the staged OTLP request. A matching response
+    /// remains an endpoint assertion until independent restoration and review.
+    pub fn new_committing_otlp(
+        endpoint: &str,
+        timeout_ms: u64,
+        ca_pem: &[u8],
+        identity_pem: &[u8],
+    ) -> Result<Self, SinkError> {
+        let mut sink = Self::new_mutual_tls(
+            endpoint,
+            timeout_ms,
+            WireFormat::OtlpJson,
+            ca_pem,
+            identity_pem,
+        )?;
+        sink.commit_receipt = true;
+        Ok(sink)
     }
     fn build(
         endpoint: &str,
@@ -106,6 +126,7 @@ impl ResilientOtlpHttpSink {
             endpoint: u,
             wire,
             off_host: !local,
+            commit_receipt: false,
         })
     }
     pub async fn send(
@@ -177,6 +198,12 @@ impl ResilientOtlpHttpSink {
             }
         };
         let mut request = request.build().map_err(SinkError::Client)?;
+        if self.commit_receipt {
+            request.headers_mut().insert(
+                "X-Velox-Receipt",
+                reqwest::header::HeaderValue::from_static("commit-v1"),
+            );
+        }
         let wire = request
             .body()
             .and_then(reqwest::Body::as_bytes)
@@ -211,9 +238,12 @@ impl ResilientOtlpHttpSink {
                 .parse()
                 .map_err(|_| SinkError::Rejected("invalid_delivery_id".into()))?,
         );
-        // Staging and fsync may have outlived the measurement. Leave the
-        // attempt in the journal if fresh authorization is no longer possible.
+        // No HTTP operation has started. Distinguish this case from an
+        // ambiguous transport failure without removing the duplicate barrier.
         if !clock_ok() {
+            spool
+                .expire_http_before_send(pending)
+                .map_err(SinkError::Spool)?;
             return Err(SinkError::Rejected("expired_host_time".into()));
         }
         let response = self
@@ -221,7 +251,8 @@ impl ResilientOtlpHttpSink {
             .execute(request)
             .await
             .map_err(SinkError::Client)?;
-        let response_sha256 = receipt::check(response).await?;
+        let response_sha256 =
+            receipt::check(response, self.commit_receipt.then_some(&pending)).await?;
         spool
             .acknowledge_http(pending, response_sha256)
             .map_err(SinkError::Spool)?;
