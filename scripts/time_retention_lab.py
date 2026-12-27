@@ -71,6 +71,17 @@ def setup():
         shutil.chown(path, user="_chrony", group="_chrony")
 
 
+def stop_daemon(proc):
+    """Reap this namespace's child even if graceful shutdown takes too long."""
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
 @contextmanager
 def daemon(name, config):
     path = NTS / (name + ".conf")
@@ -82,8 +93,7 @@ def daemon(name, config):
                      "chronyd startup")
             yield proc
         finally:
-            proc.terminate()
-            proc.wait(timeout=5)
+            stop_daemon(proc)
 
 
 def upstream():
@@ -260,8 +270,7 @@ def stop_during_staging(clock_client):
             deadline = time.monotonic() + 10
             while proc.poll() is None and time.monotonic() < deadline:
                 if any((OUT / "primary").glob(".pending-medium_window.ndjson.*")):
-                    clock_client.terminate()
-                    clock_client.wait(timeout=5)
+                    stop_daemon(clock_client)
                     break
                 time.sleep(.005)
             out, _ = proc.communicate(timeout=5)
@@ -273,12 +282,12 @@ def stop_during_staging(clock_client):
     raise RuntimeError("could not observe a staged transaction")
 
 
-def attempt(seq, expected, recheck=False, slow_sync=False):
+def attempt(seq, expected, recheck=False, slow_sync=False, timeout=12):
     # An unavailable measurement may only produce a *different* local-only
     # observation. Never retry a staged delivery, regardless of its outcome.
     for index in range(10):
         result = send(100 * seq + index, expire=expected == "expired",
-                      slow_sync=slow_sync, recheck=recheck)
+                      slow_sync=slow_sync, recheck=recheck, timeout=timeout)
         if expected == "local-only":
             store.require(result["result"] == expected, "must keep untrusted probe local")
         if result["result"] == expected:
@@ -385,8 +394,7 @@ def faults():
             results["first_archive"], anchor = checkpoint(ROOT, "early", None)
             store.require(anchor[0] == 2 and results["first_archive"]["clock_expired"] >= 2,
                           "wrong initial count or missing expiry")
-            server.terminate()
-            server.wait(timeout=5)
+            stop_daemon(server)
 
             def lost():
                 sample = clock()
@@ -460,8 +468,8 @@ def soak(seconds, recheck=True):
     switched = None
     with upstream() as reference, client() as observer, (OUT / "samples.jsonl").open("xb") as log:
         wait_for(selected, "initial NTS")
-        with receiver(ROOT):
-            first = attempt(0, "accepted", recheck=recheck)
+        with receiver(ROOT, startup_timeout=SOAK_WATCHDOG):
+            first = attempt(0, "accepted", recheck=recheck, timeout=SOAK_WATCHDOG)
             accepted += 1
         start = time.monotonic_ns()
         boot = time.clock_gettime_ns(time.CLOCK_BOOTTIME)

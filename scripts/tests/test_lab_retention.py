@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -49,6 +49,22 @@ class RetentionTests(unittest.TestCase):
     def save(self, archive, i):
         raw = calendar.sample(i)
         return archive.retain(store.delivery_id(raw), raw, self.peer)
+
+    def test_slow_daemon_teardown_preserves_original_failure(self):
+        child = Mock()
+        child.poll.return_value = None
+        child.wait.side_effect = [subprocess.TimeoutExpired("chronyd", 5), -9]
+        with self.assertRaisesRegex(RuntimeError, "probe stopped"):
+            try:
+                raise RuntimeError("probe stopped")
+            finally:
+                lab.stop_daemon(child)
+        self.assertEqual(child.mock_calls, [
+            call.poll(), call.terminate(), call.wait(timeout=5), call.kill(), call.wait()])
+        child.reset_mock()
+        child.poll.return_value = 0
+        lab.stop_daemon(child)
+        self.assertEqual(child.mock_calls, [call.poll()])
 
     def test_soak_watchdog_preserves_uncertainty_without_retry(self):
         stopped = subprocess.TimeoutExpired("retention_probe", lab.SOAK_WATCHDOG)

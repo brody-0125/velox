@@ -32,6 +32,9 @@ pub enum EgressError {
     InvalidBatchConfig,
     Serialization,
 }
+/// The final host-clock check refused a previously constructed span.
+pub const UNVERIFIED_HOST_TIME: &str = "UNVERIFIED_HOST_TIME";
+
 fn checked_facts(key: &str, payload: &[u8]) -> Result<EnvelopeFacts, EgressError> {
     if payload.is_empty() {
         return Err(EgressError::EmptyPayload);
@@ -91,7 +94,7 @@ impl GuardedEvent {
             || !span_times()
                 .is_some_and(|(start, end, ingest)| clock.covers_span(start, end, ingest))
         {
-            return Err(EgressError::Blocked("UNVERIFIED_HOST_TIME".into()));
+            return Err(EgressError::Blocked(UNVERIFIED_HOST_TIME.into()));
         }
         event.host_time_checked = true;
         Ok(event)

@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use velox_bridge::{
     CompressedBatch, CompressionError, DispatchAction, EgressError, EventPriority, GuardedBatch,
     GuardedEvent, GuardedTelemetryDispatcher, ZstdDictBatchCompressor, LOCAL_TIME_SUBJECT,
+    UNVERIFIED_HOST_TIME,
 };
 #[derive(Debug)]
 pub enum PipelineError {
@@ -95,9 +96,9 @@ impl OtlpExportPipeline {
         observation: SpanObservation<'_>,
         now_ms: u64,
     ) -> Result<ExportOutcome, PipelineError> {
-        self.process(sample, observation, now_ms, None)
+        self.process(sample, observation, now_ms, GuardedEvent::new)
     }
-    /// For authenticated off-host HTTP. Missing clock evidence demotes the
+    /// For authenticated off-host HTTP. Missing or expired clock evidence demotes the
     /// observation to a boot-relative record, with no UTC fields.
     pub fn process_host_span(
         &mut self,
@@ -106,22 +107,27 @@ impl OtlpExportPipeline {
         now_ms: u64,
         clock: Option<&velox_os_adapters::host_clock::ClockEvidence>,
     ) -> Result<ExportOutcome, PipelineError> {
-        let mut checked = *sample;
-        checked.time_trusted &= clock.is_some_and(|c| {
+        let Some(clock) = clock.filter(|c| {
             c.covers_span(
                 observation.start_utc_ns,
                 observation.end_utc_ns,
                 observation.ingest_boot_ns,
             )
-        });
-        self.process(&checked, observation, now_ms, clock)
+        }) else {
+            let mut local = *sample;
+            local.time_trusted = false;
+            return self.process_span(&local, observation, now_ms);
+        };
+        self.process(sample, observation, now_ms, |key, event, priority| {
+            GuardedEvent::new_observed_span(key, event, priority, clock)
+        })
     }
     fn process(
         &mut self,
         sample: &SpanSampleInput,
         observation: SpanObservation<'_>,
         now_ms: u64,
-        clock: Option<&velox_os_adapters::host_clock::ClockEvidence>,
+        guard: impl FnOnce(&str, &[u8], EventPriority) -> Result<GuardedEvent, EgressError>,
     ) -> Result<ExportOutcome, PipelineError> {
         let SpanObservation {
             span_name,
@@ -141,30 +147,32 @@ impl OtlpExportPipeline {
         if !otlp_json::signal_name_valid(canon_signal) || !otlp_json::signal_name_valid(span_name) {
             return Err(SpanError::InvalidName.into());
         }
-        let (event, key) = if !sample.time_trusted {
-            // OTLP timestamps must be Unix epoch. Preserve only boot-relative evidence locally.
+        let local_only = || -> Result<ExportOutcome, PipelineError> {
             let value = json!({"name":span_name,"signal":canon_signal,"boot_time_ns":boot_time_ns,"reason":reason.unwrap_or("UNTRUSTED_TIME")});
-            (envelope(value, false)?, LOCAL_TIME_SUBJECT.to_string())
-        } else {
-            let span = otlp_json::build_otlp_span(
-                &sample.ctx,
-                span_name,
-                start_ns,
-                end_ns,
-                reason,
-                canon_signal,
-                boot_time_ns,
-            )?;
-            (envelope(span, true)?, format!("telemetry/{canon_signal}"))
+            Ok(ExportOutcome::LocalOnly(GuardedEvent::new(
+                LOCAL_TIME_SUBJECT,
+                &envelope(value, false)?,
+                EventPriority::CriticalAudit,
+            )?))
         };
         if !sample.time_trusted {
-            return Ok(ExportOutcome::LocalOnly(GuardedEvent::new(
-                &key, &event, priority,
-            )?));
+            return local_only();
         }
-        let guarded = match clock {
-            Some(clock) => GuardedEvent::new_observed_span(&key, &event, priority, clock)?,
-            None => GuardedEvent::new(&key, &event, priority)?,
+        let span = otlp_json::build_otlp_span(
+            &sample.ctx,
+            span_name,
+            start_ns,
+            end_ns,
+            reason,
+            canon_signal,
+            boot_time_ns,
+        )?;
+        let key = format!("telemetry/{canon_signal}");
+        let guarded = match guard(&key, &envelope(span, true)?, priority) {
+            // The grant may expire between sampling and the final envelope check.
+            // Never enqueue that envelope or retry admission with a newer clock.
+            Err(EgressError::Blocked(code)) if code == UNVERIFIED_HOST_TIME => return local_only(),
+            other => other?,
         };
         match self.dispatcher.enqueue_guarded(guarded, now_ms)? {
             DispatchAction::Buffered => Ok(ExportOutcome::Buffered),
@@ -198,6 +206,56 @@ pub(crate) fn span_from_event(event: &GuardedEvent) -> Result<Value, serde_json:
 mod tests {
     use super::*;
     use velox_metrics_ns::OtelTraceContext;
+    #[test]
+    fn loss_of_host_time_during_admission_keeps_only_a_boot_relative_audit() {
+        let dict = b"telemetry resourceSpans spanId traceId startTimeUnixNano";
+        let hash = format!("{:x}", Sha256::digest(dict));
+        let mut p = OtlpExportPipeline::new(10000, 16384, 500, dict, 8, &hash, 1).unwrap();
+        let mut input = SpanSampleInput {
+            ctx: OtelTraceContext::root(1, 2, 3).unwrap(),
+            is_error: false,
+            is_quarantined: false,
+            is_anti_rollback_err: false,
+            shm_drop_delta: 0,
+            spool_tmpfs_fallback_delta: 0,
+            time_trusted: true,
+        };
+        let obs = SpanObservation {
+            span_name: "collect",
+            start_utc_ns: 100,
+            end_utc_ns: 101,
+            canon_signal: "speed",
+            ingest_boot_ns: 7,
+        };
+        for (error, reason) in [(false, "UNTRUSTED_TIME"), (true, "SPAN_ERROR")] {
+            input.is_error = error;
+            let outcome = p
+                .process(&input, obs, 1, |_, wire, _| {
+                    assert!(String::from_utf8_lossy(wire).contains("startTimeUnixNano"));
+                    Err(EgressError::Blocked(UNVERIFIED_HOST_TIME.into()))
+                })
+                .unwrap();
+            let ExportOutcome::LocalOnly(event) = outcome else {
+                panic!("expired evidence must stay local");
+            };
+            assert_eq!(event.key(), LOCAL_TIME_SUBJECT);
+            assert_eq!(event.priority(), EventPriority::CriticalAudit);
+            assert!(!event.time_trusted() && !event.host_time_checked());
+            assert_eq!(
+                span_from_event(&event).unwrap(),
+                json!({
+                    "name": "collect", "signal": "speed", "boot_time_ns": 7, "reason": reason
+                })
+            );
+            assert!(p.flush().unwrap().is_none());
+        }
+        let other = EgressError::Blocked("OTHER".into());
+        assert!(matches!(
+            p.process(&input, obs, 1, |_, _, _| Err(other.clone())),
+            Err(PipelineError::Egress(e)) if e == other
+        ));
+    }
+
     #[test]
     fn anomaly_bypass_batch_and_untrusted_local() {
         let dict = b"telemetry resourceSpans spanId traceId startTimeUnixNano";
