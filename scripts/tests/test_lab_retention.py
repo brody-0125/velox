@@ -19,6 +19,7 @@ import otel_recovery_fixture as queue
 import retention_calendar as calendar
 import test_otel_recovery as docker_lab
 import time_retention_lab as lab
+import verify_retention_history as history
 
 
 def item(index, state="http-accepted"):
@@ -307,6 +308,124 @@ class RetentionTests(unittest.TestCase):
         error = subprocess.run(cmd, capture_output=True, timeout=10)
         self.assertEqual(error.returncode, 1)
         self.assertNotIn(one["delivery_id"].encode(), error.stdout + error.stderr)
+
+    def make_history(self, lost=False):
+        # Four independently closed SQLite copies. An expired attempt has no
+        # receiver row, so checking only the final database would miss its loss.
+        entries = []
+        points = []
+        with store.open_archive(self.root, create=True) as archive:
+            for end in range(4):
+                if end in (0, 2):
+                    entry = item(end)
+                    entry["response_sha256"] = store.digest(self.save(archive, end))
+                    entries.append(entry)
+                elif end == 1:
+                    entries.append(item(end, "clock-expired"))
+                elif lost:
+                    entries.append(item(end, "delivery-unknown"))
+                name = f"checkpoint-{end}" if end else "initial"
+                pin = archive.snapshot(self.base / name)
+                journal = ledger(entries)
+                (self.base / (name + ".json")).write_bytes(store.canonical(journal))
+                point = dict(store.reconcile(archive.records, journal), committed=len(archive.records),
+                             chain_sha256=archive.checkpoint[1], wire_bytes=archive.size, snapshot_sha256=pin)
+                if end:
+                    point["scheduled_seconds"] = end
+                points.append(point)
+        states = ("expired-after-stage", "accepted", "no-receipt" if lost else "local-only")
+        evidence = dict(sources=1, nts_authenticated=True, last_polls_received=True, reference_age_ns=100,
+                        oldest_sample_upper_ns=10**9, correction_ns=1, root_delay_ns=3, root_dispersion_ns=2,
+                        bracket_ns=15, max_source_error_ns=4, estimated_error_ns=23)
+        samples = [dict(scheduled_seconds=t, elapsed_seconds=t+.1, result=state, evidence=evidence,
+                        process_ns=100_000_000) for t, state in enumerate(states, 1)]
+        (self.base / "samples.jsonl").write_bytes(b"".join(store.canonical(s) + b"\n" for s in samples))
+        summary = dict(requested_seconds=3, active_ns=3_200_000_000, boottime_ns=3_200_000_000,
+                       original_backup_reverified=True, restored_at_seconds=2, period_seconds=1,
+                       fresh_post_stage_measurement=True, watchdog_seconds=120, skipped_slots=0,
+                       slowest_process_ns=100_000_000, over_12_seconds=0, accepted=2, expired=0,
+                       expired_after_stage=1, local_only=int(not lost), lost_receipts=int(lost))
+        record = dict(first={"result": "accepted", "evidence": evidence},
+                      first_archive=points[0], checkpoints=points[1:],
+                      summary=summary)
+        doc = dict(release="HOLD", operational_retention=False, real_utc_accuracy=False, soak=record)
+        (self.base / "report.json").write_bytes(store.canonical(doc) + b"\n")
+        return [sys.executable, "-I", str(ROOT / "verify_retention_history.py"), str(self.base),
+                "--seconds", "3", "--policy", "recheck"]
+
+    def test_history_binds_cadence_and_exact_files_to_saved_pin(self):
+        cmd = self.make_history()
+        record = subprocess.run(cmd + ["--capture"], check=True, capture_output=True, timeout=10)
+        data = json.loads(record.stdout)
+        self.assertEqual((data["snapshots"], data["accepted_matched"], data["clock_expired"]), (4, 2, 1))
+        self.assertFalse(data["checked_against_pin"] or data["automatic_replay"])
+        verify = cmd + ["--sha256", data["history_sha256"]]
+        checked = subprocess.run(verify, check=True, capture_output=True, timeout=10)
+        self.assertTrue(json.loads(checked.stdout)["checked_against_pin"])
+        with self.assertRaises(ValueError):
+            history.verify_history(self.base, 2, "recheck")
+        with self.assertRaises(ValueError):
+            history.verify_history(self.base, 3, "single")
+        file = self.base / "checkpoint-1.json"
+        file.write_bytes(file.read_bytes() + b"\n")
+        self.assertEqual(subprocess.run(verify, capture_output=True, timeout=10).returncode, 1)
+        file.write_bytes(file.read_bytes().rstrip() + b'\n{"duplicate":true}')
+        with self.assertRaises(ValueError):
+            history.verify_history(self.base, 3, "recheck")
+
+    def test_prior_clock_must_qualify_even_if_the_final_receipt_matches(self):
+        self.make_history()
+        probe = json.loads((self.base / "samples.jsonl").read_bytes().splitlines()[1])
+        for change in ({"nts_authenticated": False}, {"last_polls_received": False}, {"sources": 0},
+                       {"estimated_error_ns": 22}, {"oldest_sample_upper_ns": 300_000_000_001},
+                       {"max_source_error_ns": 49_999_983, "estimated_error_ns": 50_000_001}):
+            bad = dict(probe["evidence"], **change)
+            with self.assertRaises(ValueError):
+                history.check_admission(dict(probe, evidence=bad))
+        for state in ("accepted", "expired-after-stage", "no-receipt"):
+            with self.assertRaises(ValueError):
+                history.check_admission(dict(probe, evidence=None, result=state))
+        history.check_admission(dict(probe, result="local-only", evidence=None))
+        limit = dict(probe["evidence"], max_source_error_ns=49_999_982, estimated_error_ns=50_000_000)
+        history.check_admission(dict(probe, evidence=limit))
+
+    def test_history_rejects_replacement_even_with_consistent_checkpoint_totals(self):
+        self.make_history()
+        path = self.base / "checkpoint-2.json"
+        journal = json.loads(path.read_bytes())
+        journal["classes"][3]["attempts"][1] = item(50, "clock-expired")
+        path.write_bytes(store.canonical(journal))
+        with self.assertRaisesRegex(ValueError, "previous receiver or sender record"):
+            history.verify_history(self.base, 3, "recheck")
+
+    def test_history_rejects_missing_samples_unfinished_writes_and_earlier_backup_damage(self):
+        self.make_history()
+        interruption = self.base / "interrupted.json"
+        interruption.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            history.verify_history(self.base, 3, "recheck")
+        interruption.unlink()
+        samples = self.base / "samples.jsonl"
+        original = samples.read_bytes()
+        samples.write_bytes(original.split(b"\n", 1)[1])
+        with self.assertRaises(ValueError):
+            history.verify_history(self.base, 3, "recheck")
+        samples.write_bytes(original)
+        path = self.base / "checkpoint-1" / store.DATABASE
+        path.write_bytes(path.read_bytes()[:100])
+        with self.assertRaisesRegex(ValueError, "unexpected snapshot"):
+            history.verify_history(self.base, 3, "recheck")
+
+    def test_history_retains_uncertainty_without_replay(self):
+        cmd = self.make_history(lost=True)
+        output = subprocess.run(cmd + ["--capture"], capture_output=True, timeout=10)
+        self.assertEqual(output.returncode, 2)
+        data = json.loads(output.stdout)
+        self.assertEqual((data["unknown_absent"], data["unknown_stored"]), (1, 0))
+        self.assertFalse(data["automatic_replay"])
+        check = subprocess.run(cmd + ["--sha256", data["history_sha256"]], capture_output=True, timeout=10)
+        self.assertEqual(check.returncode, 2)
+        self.assertEqual(json.loads(check.stdout), dict(data, checked_against_pin=True))
 
     def test_rollover_never_uses_event_time_for_automatic_pruning(self):
         with store.open_archive(self.root, create=True) as archive:

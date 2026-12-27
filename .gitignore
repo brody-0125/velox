@@ -7,9 +7,7 @@
 *.zdict
 *.tar.gz
 /lab-output/
-/lab-output-faults/
-/lab-output-soak/
-/lab-output-calendar/
+/lab-output-*/
 /canonical-output/
 /native-zenoh/
 /dictionary-output/

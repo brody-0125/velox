@@ -34,8 +34,11 @@ while a new reply is still pending. It cannot detect an outage before
 the reports reflect it. No source address, socket identity or absolute time
 appears in the diagnostic JSON.
 
-Create checked spans with `process_host_span`. A later reading cannot upgrade
-a local-only event. Choose one of the following calls on
+Create checked spans with `process_host_span`. If the clock check fails
+when the exporter validates the completed envelope, it discards that
+envelope and returns a boot-relative `LocalOnly` audit without UTC.
+Persist that outcome locally. A later reading cannot upgrade it. Other
+guard errors still propagate. Choose one of the following calls on
 `ResilientOtlpHttpSink`.
 
 - `send_with_time` checks the supplied measurement before staging and
@@ -127,7 +130,9 @@ Use an isolated Linux amd64 machine with root privileges, a native Linux
 filesystem, the repository's locked Rust dependencies, Python 3.11 or later,
 SQLite 3.37 or later, OpenSSL 3, iproute2, util-linux, strace and NTS-enabled
 chrony. The tested chrony version is 4.8 with the `_chrony` service account.
-Use new output directories. Run from a trusted checkout.
+Use new output directories. The example directories under `lab-output-*`
+are excluded from Git and the Docker build context. Keep any other output
+outside both. Run from a trusted checkout.
 
 ```bash
 cargo fetch --locked
@@ -209,7 +214,42 @@ probe stops the run and leaves `interrupted.json` if the marker can be written.
 Preserve both stores and reconcile the actual records before further action.
 Treat an incomplete run separately. Never retry the same staged delivery.
 
-The final command writes 16,384 deterministic fixtures marked one hour
+### Verify the complete history offline
+
+Stop the writers before capturing a digest. On the trusted lab machine
+run the following command for each completed test. Use `single` with
+`lab-output-single` and `recheck` with `lab-output-soak`.
+
+```bash
+python3 -I scripts/verify_retention_history.py ./lab-output-soak \
+    --seconds 72000 --policy recheck --capture
+```
+
+Store `history_sha256` separately. The digest covers the report with all
+backup hashes, the samples and each sender inventory. For a later audit,
+use the saved digest in `HISTORY_PIN`. Preserve directory and file modes
+when copying the closed files to a private Linux filesystem.
+
+```bash
+python3 -I scripts/verify_retention_history.py ./lab-output-soak \
+    --seconds 72000 --policy recheck --sha256 "$HISTORY_PIN"
+```
+
+The [history verifier](../scripts/verify_retention_history.py) checks each
+backup and receipt, the order of receiver records and continuity of the
+sender entries. It also recomputes the initial error estimate and checks
+the recorded admission limits on staged attempts. The redacted diagnostics
+cannot reconstruct the sender's private source identities or its final
+live clock check. The verifier compares observation times and decisions
+with each checkpoint and the final totals. Exit 1 rejects incomplete
+or inconsistent evidence. Exit 2 preserves unresolved deliveries. Exit 0
+means all checks passed. Only a comparison with a supplied digest sets
+`checked_against_pin` to true. A fresh digest cannot authenticate earlier
+files. The verifier never retries a delivery or modifies a backup.
+
+### Replay a synthetic calendar
+
+The `retention_calendar.py` command writes 16,384 deterministic fixtures marked one hour
 apart starting on 1 January 2028. It restores a copy at day 180, verifies
 the original receipt at each checkpoint and exercises refusal at capacity.
 The final event label is 16,383 hours after the first. The command leaves
