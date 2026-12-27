@@ -190,6 +190,35 @@ such an interval UTC must stay withheld and the test probe must remain
 local. A reading can still qualify before a missed poll appears. Expect
 one initial receipt, one after each recovery and no unresolved deliveries.
 
+### Check recovery after a longer outage
+
+Use distinct output directories for the two recovery policies.
+
+```bash
+scripts/test-time-retention.sh ./lab-output-wait --recover-sources wait
+scripts/test-time-retention.sh ./lab-output-restart --recover-sources restart
+```
+
+Each [recovery run](../scripts/clock_recovery_lab.py) pauses both private
+servers for six minutes. One resumes for a minute before the other.
+The test samples on both sides of 300 seconds and requires all 27 probes
+to stay local. A source can lose selection well before the age limit.
+The receiver then resumes from a checked copy in a new directory.
+
+`wait` keeps the existing client. `restart` replaces only the test client
+inside the private namespace. Both modes allow up to 120 seconds to observe
+two authenticated contributors together. If that condition remains unmet,
+the test publishes the unchanged inventory and exits 2. Examine
+`readings.jsonl`, `recovery.jsonl` and `report.json`. Check
+`recovery.pair_confirmed` to distinguish this outcome from invalid arguments.
+An unexpected failure can prevent publication of the final report.
+
+After recovery the test delays one storage operation by 3,350 ms. That
+batch must stay on the sender even with a fresh clock reading. A separate
+probe with 350 ms of delay must reach the restored receiver. The final
+backup must match both receipts. These commands do not restart the host
+daemon or provide an automatic recovery policy for deployed equipment.
+
 ### Add delay to the private loopback interface
 
 On Linux with `tc` and [netem](https://man7.org/linux/man-pages/man8/tc-netem.8.html),

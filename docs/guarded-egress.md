@@ -66,8 +66,11 @@ forwarding handler, native offload or the HTTP exporter. Trust belongs
 to the original observation. A compressed batch is eligible only if all
 its records are eligible. Do not relabel a local observation to retry it.
 
-The HTTP pipeline normally stores an untrusted observation via
-`LocalOnly`. A caller can also assemble an export outcome from public
+When the host clock fails either admission check, `process_host_span`
+returns a `LocalOnly` audit for the observation. This includes the case
+where a previously valid measurement expires before envelope validation
+finishes. Pass the outcome to the sink for local persistence and check the
+write result. A caller can also assemble an export outcome from public
 types. Before a send, the sink rechecks eligibility. For the custom
 gateway, it additionally checks that the compressed data came from the
 same flush as the retained events. Keep the original `GuardedBatch` or a

@@ -3,8 +3,9 @@
 set -euo pipefail
 case "$#:${2:-}" in
     1:|2:--pause-sources|3:--soak-seconds|3:--soak-single-seconds|3:--delay-ms) ;;
+    3:--recover-sources) [[ $3 == restart || $3 == wait ]] || exit 2 ;;
     *)
-        echo 'usage: scripts/test-time-retention.sh NEW_OUTPUT_DIR [--pause-sources | --soak-seconds N | --soak-single-seconds N | --delay-ms 5|75]' >&2
+        echo 'usage: scripts/test-time-retention.sh NEW_OUTPUT_DIR [--pause-sources | --recover-sources wait|restart | --soak-seconds N | --soak-single-seconds N | --delay-ms 5|75]' >&2
         exit 2
         ;;
 esac
@@ -39,6 +40,9 @@ exec unshare --net --mount --pid --fork --kill-child=KILL --mount-proc --propaga
     elif [[ ${3:-} == --pause-sources ]]; then
         exec setpriv --bounding-set=-sys_time,-sys_admin,-net_admin \
             python3 -I scripts/clock_sources_lab.py "$1" "$2"
+    elif [[ ${3:-} == --recover-sources ]]; then
+        exec setpriv --bounding-set=-sys_time,-sys_admin,-net_admin \
+            python3 -I scripts/clock_recovery_lab.py "$1" "$2" "$4"
     fi
     exec setpriv --bounding-set=-sys_time,-sys_admin,-net_admin \
         python3 -I scripts/time_retention_lab.py "$@"

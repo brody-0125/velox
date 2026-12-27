@@ -78,7 +78,9 @@ Automatic proxy discovery, redirects and HTTP retries are disabled. Create
 spans with `process_host_span` and a fresh `host_clock::measure()` result.
 The original time flag, boot stamp and UTC interval must agree. Reject future
 ingest and end timestamps. The estimate, clock drift and span offset mismatch
-must fit a single 50 ms budget. The legacy
+must fit a single 50 ms budget. A failed host-time check at admission,
+including one during validation of the completed envelope, yields a
+boot-relative `LocalOnly` audit. Persist it without UTC. The legacy
 `process_span` method remains available for synthetic loopback tests.
 Provide fresh evidence to `send_with_time` before each transfer. For slow
 storage, `send_with_time_recheck` also measures after the durable write and
@@ -119,6 +121,9 @@ filesystem can lose all contents at reboot.
    Only operators with downstream evidence can resolve uncertain delivery.
    The [local archive verifier](time-retention.md#restore-and-reconcile) checks
    a pinned backup against the complete synthetic sender inventory.
+   For a completed time and retention run, compare the
+   [entire history](time-retention.md#verify-the-complete-history-offline)
+   with the saved digest, including earlier sender entries.
 
 ```sh
 cargo run --locked --offline -p velox-spool --example reconcile_http -- PRIMARY FALLBACK

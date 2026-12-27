@@ -15,6 +15,7 @@ from unittest.mock import Mock, call, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import clock_sources_lab as pair
+import clock_recovery_lab as recovery
 import lab_retention as store
 import otel_recovery_fixture as queue
 import retention_calendar as calendar
@@ -51,6 +52,31 @@ class RetentionTests(unittest.TestCase):
     def save(self, archive, i):
         raw = calendar.sample(i)
         return archive.retain(store.delivery_id(raw), raw, self.peer)
+
+    def test_pair_recovery_deadline_does_not_grant_a_late_reading(self):
+        reading = {"time_trusted": True, "evidence": {"sources": 2}}
+        for index, (end, allowed) in enumerate(((120_000_000_000, True), (120_000_000_001, False))):
+            path = self.base / f"wait-{index}"
+            path.mkdir()
+            with (patch.object(lab, "OUT", path, create=True),
+                  patch.object(recovery.time, "monotonic_ns", side_effect=[0, 100, end]),
+                  patch.object(recovery.time, "sleep"),
+                  patch.object(pair, "paired", side_effect=[None, (reading, {})])):
+                outcome = recovery.await_pair()
+            self.assertIs(outcome["pair_confirmed"], allowed)
+            self.assertEqual("reading" in outcome, allowed)
+            rows = [json.loads(l) for l in (path / "recovery.jsonl").read_bytes().splitlines()]
+            self.assertEqual([r["pair_confirmed"] for r in rows], [False, allowed])
+
+    def test_failed_observation_resumes_both_private_servers(self):
+        one, two = Mock(), Mock()
+        with (patch.object(lab, "OUT", self.base, create=True),
+              patch.object(recovery, "observe", side_effect=RuntimeError("stopped"))):
+            with self.assertRaisesRegex(RuntimeError, "stopped"):
+                recovery.pause(one, two)
+        for child in (one, two):
+            self.assertEqual(child.send_signal.call_args_list,
+                             [call(recovery.signal.SIGSTOP), call(recovery.signal.SIGCONT)])
 
     def test_two_source_outage_requires_observed_miss_and_stable_roles(self):
         target, other = pair.PRIMARY, pair.PARTNER
