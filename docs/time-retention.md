@@ -146,7 +146,7 @@ that interface exercise the nonlocal Rust checks. Both chrony processes use
 [`-x`](https://chrony-project.org/doc/4.8/chronyd.html) with system-clock
 control disabled. The wrapper drops the clock and administration capabilities
 after setup. The emulated reference and the client share the host clock.
-Two tested addresses refer to the same server.
+The default combined-source test uses two addresses of the same server.
 
 Inspect `report.json`. The tests cover an untrusted CA, plain NTP, a mixed
 pair, a fully authenticated pair, an 80 ms correction, loss and reacquisition.
@@ -169,6 +169,26 @@ python3 scripts/lab_retention.py "$run/late" --sha256 "$pin" --journal "$run/lat
 Exit 0 means a consistent inventory with no unknown attempts. Exit 1 signals
 a failed integrity or reconciliation check. Exit 2 preserves unresolved
 attempts even if the receiver contains their bytes. None authorizes deployment.
+
+### Pause one contributing server
+
+```bash
+scripts/test-time-retention.sh ./lab-output-pair --pause-sources
+```
+
+The [two-server test](../scripts/clock_sources_lab.py) uses a separate
+chrony process and certificate authority for each server. The private
+client requires two selectable sources. Both servers still use the same
+host clock. See the [chrony configuration reference](https://chrony-project.org/doc/4.8/chrony.conf.html)
+for address binding and certificate sets.
+
+The test pauses the combined source first and the selected source next.
+Each pause lasts at least 12 seconds. Count a missed poll only when both
+source roles stay unchanged across the read, the paused source has the
+same even reach value and the other server has a recent reply. During
+such an interval UTC must stay withheld and the test probe must remain
+local. A reading can still qualify before a missed poll appears. Expect
+one initial receipt, one after each recovery and no unresolved deliveries.
 
 ### Add delay to the private loopback interface
 

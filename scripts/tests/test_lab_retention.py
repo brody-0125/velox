@@ -14,6 +14,7 @@ from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import clock_sources_lab as pair
 import lab_retention as store
 import otel_recovery_fixture as queue
 import retention_calendar as calendar
@@ -50,6 +51,16 @@ class RetentionTests(unittest.TestCase):
     def save(self, archive, i):
         raw = calendar.sample(i)
         return archive.retain(store.delivery_id(raw), raw, self.peer)
+
+    def test_two_source_outage_requires_observed_miss_and_stable_roles(self):
+        target, other = pair.PRIMARY, pair.PARTNER
+        for role, peer in (("*", "+"), ("+", "*")):
+            observation = {target: (role, 0o376), other: (peer, 0o377)}
+            self.assertTrue(pair.observed_miss(observation, observation, target, role))
+            for delta in ({target: (role, 0o377)}, {target: (role, 0o374)}, {other: (peer, 0o376)},
+                          {target: (peer, 0o376), other: (role, 0o377)}, {other: ("?", 0o377)}):
+                self.assertFalse(pair.observed_miss(observation, observation | delta, target, role))
+                self.assertFalse(pair.observed_miss(observation | delta, observation, target, role))
 
     def test_slow_daemon_teardown_preserves_original_failure(self):
         child = Mock()
