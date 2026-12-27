@@ -33,4 +33,11 @@ Container execution, Ankaios execution and systemd sandbox behavior have not bee
 
 The [Compose configuration](../deploy/otel/docker-compose.otel.yml) provides OpenTelemetry Collector 0.132.0 and Jaeger 1.76.0 for a separate localhost test. Its host ports bind to loopback. The collector's internal OTLP connection to Jaeger is not a production TLS profile.
 
-The local replay does not send data to this stack. The OTLP library has its own loopback HTTP tests. Running Compose requires Docker and an accessible image registry; that deployment was not executed in the development environment.
+The local replay does not send data to this stack. Its rotating file output
+and Jaeger UI provide diagnostics. The Compose deployment remains unverified.
+Use the [isolated Collector recovery test](time-retention.md#restart-a-real-collector-during-an-outage)
+to exercise mTLS, a persistent queue and a downstream outage with a separate
+configuration. It publishes no host ports and leaves the Compose stack alone.
+The independent [Jaeger test](time-retention.md#check-the-jaeger-query-window)
+uses a private Badger volume and a short test retention period. Its settings
+apply only to that test.

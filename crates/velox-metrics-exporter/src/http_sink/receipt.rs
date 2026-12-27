@@ -4,6 +4,7 @@ use reqwest::{header::CONTENT_TYPE, Response, StatusCode};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use velox_contracts::parse_unique_json;
+use velox_spool::PendingDelivery;
 
 const MAX_RECEIPT_BYTES: usize = 64 * 1024;
 
@@ -11,7 +12,10 @@ fn invalid() -> SinkError {
     SinkError::Rejected("invalid_response".into())
 }
 
-pub(super) async fn check(mut response: Response) -> Result<String, SinkError> {
+pub(super) async fn check(
+    mut response: Response,
+    commit: Option<&PendingDelivery>,
+) -> Result<String, SinkError> {
     if response.status() != StatusCode::OK {
         return Err(SinkError::Rejected(format!(
             "http_{}",
@@ -40,11 +44,45 @@ pub(super) async fn check(mut response: Response) -> Result<String, SinkError> {
         }
         data.extend_from_slice(&chunk);
     }
-    check_body(&data)?;
+    let value = check_body(&data)?;
+    if let Some(pending) = commit {
+        check_commit(&data, &value, pending)?;
+    }
     Ok(format!("{:x}", Sha256::digest(&data)))
 }
 
-fn check_body(data: &[u8]) -> Result<(), SinkError> {
+// Only the negotiated profile requires exact, reproducible bytes. A plain
+// OTLP success, a warning or an unrelated batch cannot retire this journal.
+pub(super) fn check_commit(
+    data: &[u8],
+    value: &Value,
+    pending: &PendingDelivery,
+) -> Result<(), SinkError> {
+    let receipt = &value["veloxCommit"];
+    let seq = receipt["sequence"]
+        .as_u64()
+        .filter(|&n| n > 0)
+        .ok_or_else(invalid)?;
+    let root = receipt["chainSha256"]
+        .as_str()
+        .filter(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+        .ok_or_else(invalid)?;
+    let expected = serde_json::json!({"veloxCommit": {
+        "version": 1, "sequence":seq, "chainSha256":root,
+        "deliveryId":pending.id(), "count":pending.count(),
+        "wireSha256":pending.wire_sha256(), "endpointSha256":pending.endpoint_sha256()
+    }});
+    if serde_json::to_vec(&expected).map_err(|_| invalid())? != data {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn check_body(data: &[u8]) -> Result<Value, SinkError> {
     let value = parse_unique_json(data).map_err(|_| invalid())?;
     let ack = value.as_object().ok_or_else(invalid)?;
     // OTLP/JSON uses lowerCamelCase. Do not mistake a known, incorrectly
@@ -53,7 +91,7 @@ fn check_body(data: &[u8]) -> Result<(), SinkError> {
         return Err(invalid());
     }
     let Some(partial) = ack.get("partialSuccess") else {
-        return Ok(());
+        return Ok(value);
     };
     let fields = partial.as_object().ok_or_else(invalid)?;
     if fields.contains_key("rejected_spans") || fields.contains_key("error_message") {
@@ -78,7 +116,7 @@ fn check_body(data: &[u8]) -> Result<(), SinkError> {
     {
         return Err(invalid());
     }
-    Ok(())
+    Ok(value)
 }
 
 #[cfg(test)]

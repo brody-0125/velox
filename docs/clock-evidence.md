@@ -28,6 +28,10 @@ The caller supplies synchronization observations and their uncertainty bounds.
 The tracker does not authenticate a clock source or infer synchronization from a
 wall clock or an operating-system marker.
 
+For Linux offload, the separate [host clock adapter](time-retention.md#decide-whether-to-send)
+queries the protected chrony socket. Its NTS results cannot establish the
+capture delay or the timestamp accuracy of an upstream sensor.
+
 - `Synchronized`: A valid sample is within the configured freshness window.
   A fresh reference sample takes precedence over a network sample. Polling
   without a newer sample does not reset the age of the last sample.

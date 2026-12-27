@@ -481,6 +481,8 @@ impl PersistentTelemetryQueue {
         self.recovered_records = self.recovered_records.saturating_add(count);
         Ok(count)
     }
+    /// List retained payloads for inspection, including HTTP attempts that
+    /// expired before dispatch. These paths never authorize replay.
     pub fn segment_paths(&self, class: SpoolClass) -> io::Result<Vec<PathBuf>> {
         let mut out = Vec::new();
         for dir in [&self.primary_dir, &self.fallback_dir] {
@@ -492,7 +494,7 @@ impl PersistentTelemetryQueue {
             out.extend(
                 self.delivery_ledger(class)?
                     .into_iter()
-                    .filter(|r| r.state == DeliveryState::Unknown)
+                    .filter(|r| r.state != DeliveryState::Accepted)
                     .map(|r| r.path),
             );
         }

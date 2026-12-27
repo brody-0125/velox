@@ -13,6 +13,7 @@ None establishes durable downstream storage.
 | EG-03 | Check observation time trust at offload, including every member of a compressed batch. Zenoh also needs a currently trusted session. | Keep untrusted observations local. A later clock change cannot upgrade an older observation. |
 | EG-04 | Bind the compressed gateway request to the batch used for receipts and fallback. | Reject a mismatched pair before HTTP I/O. |
 | EG-05 | Accept only an unambiguous trace receipt. | Preserve checked events locally with uncertain delivery. Never automatically replay a partial response. |
+| EG-06 | For the opt-in commit profile, bind the receipt to the complete staged request. | Keep the original journal on an ordinary or inconsistent reply. Check storage separately. |
 
 ### EG-01. Staging a record
 
@@ -110,6 +111,14 @@ one bounded transaction or is refused as a whole. Consult the
 [reconciliation procedure](software-boundaries.md#reconcile-delivery) and the
 [OTLP/HTTP response specification](https://opentelemetry.io/docs/specs/otlp/#otlphttp-response)
 for full acceptance, warnings, partial acceptance and retry semantics.
+
+### EG-06. Bound commit receipts
+
+Use [`new_committing_otlp`](time-retention.md#verify-a-commit-receipt) for
+an mTLS peer that implements the Velox extension. A plain `{}` cannot
+confirm a request in this mode. Upstream HTTP acceptance remains distinct
+from finding the same batch in a restored archive. An unknown delivery
+stays unresolved even when its stored bytes match.
 
 ## Verification
 

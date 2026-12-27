@@ -109,6 +109,48 @@ fn lost_receipt_cannot_clear_the_unknown_batch_or_allow_a_second_send() {
 }
 
 #[test]
+fn expired_before_send_preserves_payload_and_blocks_replay_across_restart() {
+    let lab = Lab::new();
+    let mut q = lab.queue();
+    let pending = q
+        .stage_http(MediumWindow, &events(), b"endpoint", b"wire")
+        .unwrap()
+        .unwrap();
+    let id = pending.id().to_owned();
+    q.expire_http_before_send(pending).unwrap();
+    let mut restarted = lab.queue();
+    let row = restarted
+        .delivery_ledger(MediumWindow)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(row.id, id);
+    assert_eq!(row.count, 2);
+    assert!(row.response_sha256.is_none());
+    assert_eq!(row.state, DeliveryState::ClockExpired);
+    assert_eq!(
+        restarted.segment_paths(MediumWindow).unwrap(),
+        std::slice::from_ref(&row.path)
+    );
+    let data = fs::read_to_string(&row.path).unwrap();
+    let contents: Vec<Value> = data
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(contents.len(), 2);
+    for (saved, original) in contents.iter().zip(events()) {
+        assert_eq!(saved["event"], original["event"]);
+        assert_eq!(saved["delivery"], "clock-expired");
+    }
+    assert!(
+        matches!(restarted.stage_http(SecurityAudit, &events(), b"other", b"wire"),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists)
+    );
+    fs::write(&row.path, data.replace("clock-expired", "delivery-unknown")).unwrap();
+    assert!(restarted.delivery_ledger(MediumWindow).is_err());
+}
+
+#[test]
 fn concurrent_writers_admit_at_most_one_attempt() {
     let lab = Lab::new();
     let handles: Vec<_> = (0..8)

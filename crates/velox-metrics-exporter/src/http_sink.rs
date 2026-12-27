@@ -3,6 +3,7 @@ use reqwest::{Client, Url};
 use serde_json::{json, Value};
 use std::{io, slice, time::Duration};
 use velox_bridge::GuardedEvent;
+use velox_os_adapters::host_clock::{self, ClockEvidence};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 
 mod receipt;
@@ -33,6 +34,7 @@ pub struct ResilientOtlpHttpSink {
     endpoint: Url,
     wire: WireFormat,
     off_host: bool,
+    commit_receipt: bool,
 }
 impl ResilientOtlpHttpSink {
     pub fn new(endpoint: &str, timeout_ms: u64, wire: WireFormat) -> Result<Self, SinkError> {
@@ -54,6 +56,25 @@ impl ResilientOtlpHttpSink {
         let identity =
             reqwest::Identity::from_pem(identity_pem).map_err(|_| SinkError::InvalidEndpoint)?;
         Self::build(endpoint, timeout_ms, wire, Some((ca, identity)))
+    }
+    /// Opt-in Velox commit-v1 profile. Require an mTLS peer to bind its
+    /// acknowledgement to the staged OTLP request. A matching response
+    /// remains an endpoint assertion until independent restoration and review.
+    pub fn new_committing_otlp(
+        endpoint: &str,
+        timeout_ms: u64,
+        ca_pem: &[u8],
+        identity_pem: &[u8],
+    ) -> Result<Self, SinkError> {
+        let mut sink = Self::new_mutual_tls(
+            endpoint,
+            timeout_ms,
+            WireFormat::OtlpJson,
+            ca_pem,
+            identity_pem,
+        )?;
+        sink.commit_receipt = true;
+        Ok(sink)
     }
     fn build(
         endpoint: &str,
@@ -106,6 +127,7 @@ impl ResilientOtlpHttpSink {
             endpoint: u,
             wire,
             off_host: !local,
+            commit_receipt: false,
         })
     }
     pub async fn send(
@@ -121,7 +143,29 @@ impl ResilientOtlpHttpSink {
         &self,
         outcome: ExportOutcome,
         spool: &mut PersistentTelemetryQueue,
-        current: Option<&velox_os_adapters::host_clock::ClockEvidence>,
+        current: Option<&ClockEvidence>,
+    ) -> Result<SinkReceipt, SinkError> {
+        self.send_checked(outcome, spool, current, false).await
+    }
+
+    /// Opt in to a second local chronyd reading on the Tokio blocking pool
+    /// after the journal is durable. Both checks are mandatory, even on
+    /// loopback. No retry or timestamp upgrade occurs on a failed check.
+    pub async fn send_with_time_recheck(
+        &self,
+        outcome: ExportOutcome,
+        spool: &mut PersistentTelemetryQueue,
+        current: &ClockEvidence,
+    ) -> Result<SinkReceipt, SinkError> {
+        self.send_checked(outcome, spool, Some(current), true).await
+    }
+
+    async fn send_checked(
+        &self,
+        outcome: ExportOutcome,
+        spool: &mut PersistentTelemetryQueue,
+        current: Option<&ClockEvidence>,
+        recheck: bool,
     ) -> Result<SinkReceipt, SinkError> {
         let (events, gateway, urgent) = match &outcome {
             ExportOutcome::Dropped | ExportOutcome::Buffered => return Ok(SinkReceipt::NoSend),
@@ -142,8 +186,9 @@ impl ResilientOtlpHttpSink {
             persist(spool, events, urgent, "local-only")?;
             return Err(SinkError::Rejected("untrusted_time".into()));
         }
-        let clock_ok = || !self.off_host || current.is_some_and(|c| c.trusted_now());
-        if self.off_host && (!clock_ok() || events.iter().any(|e| !e.host_time_checked())) {
+        let needs_clock = self.off_host || recheck;
+        let clock_ok = || !needs_clock || current.is_some_and(ClockEvidence::trusted_now);
+        if needs_clock && (!clock_ok() || events.iter().any(|e| !e.host_time_checked())) {
             persist(spool, events, urgent, "not-sent")?;
             return Err(SinkError::Rejected("unverified_host_time".into()));
         }
@@ -177,6 +222,12 @@ impl ResilientOtlpHttpSink {
             }
         };
         let mut request = request.build().map_err(SinkError::Client)?;
+        if self.commit_receipt {
+            request.headers_mut().insert(
+                "X-Velox-Receipt",
+                reqwest::header::HeaderValue::from_static("commit-v1"),
+            );
+        }
         let wire = request
             .body()
             .and_then(reqwest::Body::as_bytes)
@@ -211,9 +262,25 @@ impl ResilientOtlpHttpSink {
                 .parse()
                 .map_err(|_| SinkError::Rejected("invalid_delivery_id".into()))?,
         );
-        // Staging and fsync may have outlived the measurement. Leave the
-        // attempt in the journal if fresh authorization is no longer possible.
-        if !clock_ok() {
+        // No HTTP operation has started. Distinguish this case from an
+        // ambiguous transport failure without removing the duplicate barrier.
+        let authorized = if recheck {
+            match (tokio::runtime::Handle::try_current(), current) {
+                (Ok(handle), Some(prior)) => handle
+                    .spawn_blocking(host_clock::measure)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|next| next.trusted_successor_of(prior)),
+                _ => false,
+            }
+        } else {
+            clock_ok()
+        };
+        if !authorized {
+            spool
+                .expire_http_before_send(pending)
+                .map_err(SinkError::Spool)?;
             return Err(SinkError::Rejected("expired_host_time".into()));
         }
         let response = self
@@ -221,7 +288,8 @@ impl ResilientOtlpHttpSink {
             .execute(request)
             .await
             .map_err(SinkError::Client)?;
-        let response_sha256 = receipt::check(response).await?;
+        let response_sha256 =
+            receipt::check(response, self.commit_receipt.then_some(&pending)).await?;
         spool
             .acknowledge_http(pending, response_sha256)
             .map_err(SinkError::Spool)?;
