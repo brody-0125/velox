@@ -100,7 +100,7 @@ def pause(daemons, role, seq):
             if missing:
                 store.require(not read["time_trusted"], "accepted after observed missing reply")
                 if withheld is None:
-                    withheld = lab.send(seq, recheck=True, timeout=lab.SOAK_WATCHDOG)
+                    withheld = lab.send(seq, recheck=True, paired=True)
                     store.require(withheld["result"] == "local-only", "request during visible source loss")
             rows.append(dict(second=n, elapsed_ns=time.monotonic_ns() - start,
                              target_before=a[target], target_after=b[target],
@@ -110,24 +110,42 @@ def pause(daemons, role, seq):
     finally:
         proc.send_signal(signal.SIGCONT)
     recovered, _ = lab.wait_for(paired, "both NTS sources recovered", 60)
-    sent = lab.attempt(seq+1, "accepted", recheck=True)
+    sent = lab.attempt(seq+1, "accepted", recheck=True, paired=True)
     store.require(sent["evidence"]["sources"] == 2, "recovery without both sources")
     return dict(paused_role=role, before=before, samples=rows, held=withheld, recovered=recovered, sent=sent)
 
 
+def check_floor():
+    # The ordinary adapter can authorize one healthy peer. The paired probe
+    # must withhold its own observation when only that peer contributes.
+    lab.wait_for(lab.selected, "one authenticated server", 45)
+    for seq in range(41, 51):
+        sample = lab.send(seq, recheck=True, paired=True)
+        store.require(sample["result"] == "local-only", "sent below contributor floor")
+        data = sample["evidence"]
+        if (data and data["sources"] == 1 and data["nts_authenticated"]
+                and data["last_polls_received"] and data["estimated_error_ns"] <= 50_000_000):
+            return sample
+        time.sleep(.15)
+    raise RuntimeError("no single-source observation within budget")
+
+
 def exercise():
     setup_peer()
-    with reference(True) as first, reference(False) as second, paired_client(), lab.receiver(lab.ROOT):
-        lab.wait_for(paired, "two authenticated sources", 45)
-        initial = lab.attempt(20, "accepted", recheck=True)
-        store.require(initial["evidence"]["sources"] == 2, "initial probe lacked both sources")
-        daemons = {PRIMARY: first, PARTNER: second}
-        trials = [pause(daemons, role, n) for n, role in enumerate(["+", "*"], 21)]
+    with reference(True) as first, reference(False) as second, lab.receiver(lab.ROOT):
+        with lab.client():
+            single = check_floor()
+        with paired_client():
+            lab.wait_for(paired, "two authenticated sources", 45)
+            initial = lab.attempt(20, "accepted", recheck=True, paired=True)
+            store.require(initial["evidence"]["sources"] == 2, "initial probe lacked both sources")
+            daemons = {PRIMARY: first, PARTNER: second}
+            trials = [pause(daemons, role, n) for n, role in enumerate(["+", "*"], 21)]
     report, _ = lab.checkpoint(lab.ROOT, "final", None)
     store.require(report["accepted_matched"] == report["committed"] == 3
                   and report["unknown_stored"] == report["unknown_absent"] == 0,
                   "unresolved two-source experiment")
-    return {"release": "HOLD", "initial": initial, "trials": trials, "archive": report,
+    return {"release": "HOLD", "single_source": single, "initial": initial, "trials": trials, "archive": report,
             "separate_daemons": True, "separate_cas": True, "independent_reference": False}
 
 

@@ -55,6 +55,16 @@ guard errors still propagate. Choose one of the following calls on
   expires after 250 ms. This checks continuity at the observation points.
   It cannot exclude a transient change that reversed between them.
 
+The standard policy can accept one qualified source. To require two
+contributors, filter the actual measurement with
+`host_clock::measure().filter(|c| c.has_minimum_contributors(2))`.
+Pass that filtered evidence to `process_host_span` and use the same
+evidence for the remeasurement path. A separate earlier diagnostic can
+see a different contributor set. The count includes selected and combined
+sources only. It supplies no time authorization by itself. Every clock
+check still applies. A source change during staging invalidates the
+remeasurement.
+
 A missing, stale or inconsistent second reading never starts a request.
 The sender atomically marks the original complete batch `clock-expired`.
 The duplicate barrier stays in place. A crash or write failure during that
@@ -182,7 +192,9 @@ client requires two selectable sources. Both servers still use the same
 host clock. See the [chrony configuration reference](https://chrony-project.org/doc/4.8/chrony.conf.html)
 for address binding and certificate sets.
 
-The test pauses the combined source first and the selected source next.
+The paired sender first receives a single authenticated source within
+budget. It must keep that probe local. With both contributors present,
+the test pauses the combined source first and the selected source next.
 Each pause lasts at least 12 seconds. Count a missed poll only when both
 source roles stay unchanged across the read, the paused source has the
 same even reach value and the other server has a recent reply. During
@@ -257,7 +269,7 @@ Inspect `samples.jsonl`, `report.json` and the checkpoint inventories. Count
 the initial transfer separately from scheduled samples. Check the longest
 process duration, observations over 12 seconds, skipped slots, time-based
 denials and uncertain HTTP outcomes. A 120-second supervisor deadline allows
-for slow storage and process shutdown during a soak. The sender still enforces
+for slow storage during both delayed writes and soaks. The sender still enforces
 its original clock limits and 3-second HTTP timeout. A failed supervised
 probe stops the run and leaves `interrupted.json` if the marker can be written.
 Preserve both stores and reconcile the actual records before further action.

@@ -33,7 +33,7 @@ def observe(log, phase, schedule, base):
                    states=[state[ip] for ip in (pair.PRIMARY, pair.PARTNER)], read=lab.clock())
         # A pause is not immediately observable. Probe only after several polls.
         if phase == "one_resumed" or seconds >= 5:
-            row["probe"] = lab.send(base+index, recheck=True, timeout=lab.SOAK_WATCHDOG)
+            row["probe"] = lab.send(base+index, recheck=True, paired=True)
         record(log, row)
         if "probe" in row:
             store.require(not row["read"]["time_trusted"] and row["probe"]["result"] == "local-only",
@@ -74,10 +74,9 @@ def reject_long_write():
     # Exceed the entire 3 s continuity budget, even with a new measurement.
     for seq in range(5000, 5010):
         start = time.monotonic_ns()
-        result = json.loads(lab.run("strace", "-qq", "-e", "trace=fsync", "-o", "/dev/null",
-                                    "--inject=fsync:delay_exit=3350ms:when=1",
-                                    *lab.sender_command(seq, recheck=True), cwd=lab.OUT,
-                                    timeout=lab.SOAK_WATCHDOG))
+        result = lab.run_probe(seq, ["strace", "-qq", "-e", "trace=fsync", "-o", "/dev/null",
+                                     "--inject=fsync:delay_exit=3350ms:when=1",
+                                     *lab.sender_command(seq, recheck=True, paired=True)])
         active = time.monotonic_ns() - start
         if result["result"] == "expired-after-stage":
             store.require(active >= 3_350_000_000, "missing storage delay")
@@ -93,7 +92,7 @@ def exercise(mode):
         client = services.enter_context(pair.paired_client())
         lab.wait_for(pair.paired, "two authenticated sources", 45)
         with lab.receiver(lab.ROOT):
-            initial = lab.attempt(29, "accepted", recheck=True)
+            initial = lab.attempt(29, "accepted", recheck=True, paired=True)
         store.require(initial["evidence"]["sources"] == 2, "missing initial pair")
         early, anchor = lab.checkpoint(lab.ROOT, "early", None)
         with lab.receiver(lab.ROOT, anchor):
@@ -114,7 +113,7 @@ def exercise(mode):
         if recovery["pair_confirmed"]:
             with lab.receiver(target, restored):
                 result["long_write"] = reject_long_write()
-                result["resumed"] = lab.attempt(51, "accepted", recheck=True, slow_sync=True)
+                result["resumed"] = lab.attempt(51, "accepted", recheck=True, slow_sync=True, paired=True)
             store.require(result["resumed"]["evidence"]["sources"] == 2, "incomplete recovery")
         final, _ = lab.checkpoint(target, "final", restored)
         expected = 2 if recovery["pair_confirmed"] else 1

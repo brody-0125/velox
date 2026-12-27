@@ -106,13 +106,30 @@ class RetentionTests(unittest.TestCase):
 
     def test_soak_watchdog_preserves_uncertainty_without_retry(self):
         stopped = subprocess.TimeoutExpired("retention_probe", lab.SOAK_WATCHDOG)
-        with patch.object(lab, "OUT", self.base, create=True), patch.object(lab, "send", side_effect=stopped) as send:
+        with (patch.object(lab, "OUT", self.base, create=True),
+              patch.object(lab, "BIN", self.base, create=True), patch.object(lab, "run", side_effect=stopped) as run):
             with self.assertRaises(subprocess.TimeoutExpired):
                 lab.timed_probe(144, True)
-            send.assert_called_once_with(144, recheck=True, timeout=lab.SOAK_WATCHDOG)
+            run.assert_called_once_with(self.base / "retention_probe", "144", "recheck",
+                                        cwd=self.base, timeout=lab.SOAK_WATCHDOG)
         self.assertEqual(json.loads((self.base / "interrupted.json").read_bytes()), {
             "sequence": 144, "error": "TimeoutExpired", "automatic_replay": False,
             "requires_reconciliation": True, "release": "HOLD"})
+
+    def test_delayed_staging_uses_same_supervisor_and_marker_as_soak(self):
+        stopped = subprocess.TimeoutExpired("strace", lab.SOAK_WATCHDOG)
+        with (patch.object(lab, "OUT", self.base, create=True),
+              patch.object(lab, "BIN", self.base, create=True), patch.object(lab, "run", side_effect=stopped) as run):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                lab.attempt(9, "expired-after-stage", slow_sync=True)
+            run.assert_called_once_with(*lab.sender_command(900, slow_sync=True),
+                                        cwd=self.base, timeout=lab.SOAK_WATCHDOG)
+            self.assertEqual(lab.sender_command(501, recheck=True, paired=True)[-1], "pair")
+            with self.assertRaises(ValueError):
+                lab.sender_command(501, paired=True)
+        marker = json.loads((self.base / "interrupted.json").read_bytes())
+        self.assertEqual(marker["sequence"], 900)
+        self.assertFalse(marker["automatic_replay"])
 
     def test_restore_queue_requires_saved_pin_and_unused_destination(self):
         self.root.mkdir(mode=0o700)

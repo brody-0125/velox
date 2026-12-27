@@ -23,7 +23,7 @@ import lab_retention as store
 RUN = Path("/run")
 TLS = RUN / "velox-lab"
 NTS = RUN / "velox-time"
-SOAK_WATCHDOG = 120  # Supervises the process, never the time or HTTP grant.
+SOAK_WATCHDOG = 120  # Supervises probe processes, never the time or HTTP grant.
 
 
 def run(*cmd, cwd=None, timeout=12):
@@ -248,8 +248,10 @@ def selected():
     return sample if sample["time_trusted"] else None
 
 
-def sender_command(seq, expire=False, slow_sync=False, recheck=False):
-    args = ["expire"] if expire else ["recheck"] if recheck else []
+def sender_command(seq, expire=False, slow_sync=False, recheck=False, paired=False):
+    store.require(not paired or (recheck and not expire), "pair mode requires remeasurement")
+    mode = "pair" if paired else "recheck"
+    args = ["expire"] if expire else [mode] if recheck else []
     # Delay completion of the probe's first real fsync. Limit tracing to
     # this child and discard it. No database or clock result is stubbed.
     prefix = ["strace", "-qq", "-e", "trace=fsync", "-o", "/dev/null",
@@ -257,8 +259,23 @@ def sender_command(seq, expire=False, slow_sync=False, recheck=False):
     return [*prefix, BIN / "retention_probe", str(seq), *args]
 
 
-def send(seq, timeout=12, **kwargs):
-    return json.loads(run(*sender_command(seq, **kwargs), cwd=OUT, timeout=timeout))
+def run_probe(seq, cmd, timeout=SOAK_WATCHDOG):
+    try:
+        return json.loads(run(*cmd, cwd=OUT, timeout=timeout))
+    except (subprocess.SubprocessError, OSError, ValueError) as error:
+        # A timed-out process can have reached any persistence stage. Never
+        # infer a disposition from the exit status or replay the attempt.
+        note = {"sequence": seq, "error": type(error).__name__, "release": "HOLD",
+                "automatic_replay": False, "requires_reconciliation": True}
+        try:
+            (OUT / "interrupted.json").write_bytes(store.canonical(note) + b"\n")
+        except OSError:
+            error.add_note("Could not write the interruption marker")
+        raise
+
+
+def send(seq, timeout=SOAK_WATCHDOG, **kwargs):
+    return run_probe(seq, sender_command(seq, **kwargs), timeout)
 
 
 def stop_during_staging(clock_client):
@@ -273,7 +290,7 @@ def stop_during_staging(clock_client):
                     stop_daemon(clock_client)
                     break
                 time.sleep(.005)
-            out, _ = proc.communicate(timeout=5)
+            out, _ = proc.communicate(timeout=SOAK_WATCHDOG)
             result = json.loads(out)
             if clock_client.poll() is not None:
                 store.require(result["result"] == "expired-after-stage", "clock loss during commit")
@@ -282,12 +299,12 @@ def stop_during_staging(clock_client):
     raise RuntimeError("could not observe a staged transaction")
 
 
-def attempt(seq, expected, recheck=False, slow_sync=False, timeout=12):
+def attempt(seq, expected, recheck=False, slow_sync=False, timeout=SOAK_WATCHDOG, paired=False):
     # An unavailable measurement may only produce a *different* local-only
     # observation. Never retry a staged delivery, regardless of its outcome.
     for index in range(10):
         result = send(100 * seq + index, expire=expected == "expired",
-                      slow_sync=slow_sync, recheck=recheck, timeout=timeout)
+                      slow_sync=slow_sync, recheck=recheck, paired=paired, timeout=timeout)
         if expected == "local-only":
             store.require(result["result"] == expected, "must keep untrusted probe local")
         if result["result"] == expected:
@@ -446,15 +463,7 @@ def disk_full():
 
 def timed_probe(sequence, recheck):
     start = time.monotonic_ns()
-    try:
-        result = send(sequence, recheck=recheck, timeout=SOAK_WATCHDOG)
-    except (subprocess.SubprocessError, OSError, ValueError) as error:
-        # A timed-out process can have reached any persistence stage. Never
-        # infer a disposition from the exit status or replay the attempt.
-        note = {"sequence": sequence, "error": type(error).__name__, "release": "HOLD",
-                "automatic_replay": False, "requires_reconciliation": True}
-        (OUT / "interrupted.json").write_bytes(store.canonical(note) + b"\n")
-        raise
+    result = send(sequence, recheck=recheck)
     return dict(result, process_ns=time.monotonic_ns() - start)
 
 
