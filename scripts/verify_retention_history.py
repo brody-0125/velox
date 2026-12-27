@@ -13,6 +13,7 @@ import lab_retention as store
 from lab_retention import require
 
 NANO = 1_000_000_000
+FIRST_TIMED_PROBE = 100
 STATES = {"accepted", "local-only", "expired", "expired-after-stage", "no-receipt"}
 
 
@@ -76,6 +77,30 @@ def check_series(rows, summary, seconds):
                 "missing or extra scheduled slots")
 
 
+def check_probes(rows, start, end, new_records, entries):
+    """Bind each new receiver row to the sample that could have produced it."""
+    # The lab increments the sequence per actual attempt, including denials,
+    # and skips no IDs when a scheduled time slot goes unused.
+    stored = [record["probe"] for _, record in new_records]
+    require(stored == sorted(set(stored)), "repeated or reordered probe")
+    confirmed = set()
+    present = set()
+    for key, record in new_records:
+        probe = record["probe"]
+        require(FIRST_TIMED_PROBE + start <= probe < FIRST_TIMED_PROBE + end, "probe outside checkpoint")
+        if entries[key]["state"] == "http-accepted":
+            confirmed.add(probe)
+        else:
+            require(entries[key]["state"] == "delivery-unknown", "unexpected stored probe")
+            present.add(probe)
+    require(confirmed == {FIRST_TIMED_PROBE + i for i in range(start, end) if rows[i]["result"] == "accepted"},
+            "confirmed probe mismatch")
+    missing = [i for i in range(start, end) if rows[i]["result"] == "no-receipt"]
+    require(present <= {FIRST_TIMED_PROBE + i for i in missing}, "unexpected unconfirmed probe")
+    return [{"probe": FIRST_TIMED_PROBE + i, "scheduled_seconds": rows[i]["scheduled_seconds"],
+             "present_in_snapshot": FIRST_TIMED_PROBE + i in present} for i in missing]
+
+
 def verify_history(root, seconds, policy):
     """Recompute a history pin from closed files. No writes, connections or retries."""
     require(1 <= seconds <= 86400 and policy in ("single", "recheck"), "unexpected run")
@@ -112,19 +137,20 @@ def verify_history(root, seconds, policy):
     initial = soak["first_archive"]
     totals = Counter({"accepted": 1, "expired-after-stage": count(initial["clock_expired"])})
     old_rows, old_journal = {}, {}
+    unconfirmed = []
     index = 0
     for end, check in zip([0, *ends], [initial, *soak["checkpoints"]], strict=True):
         label = "initial" if not end else f"checkpoint-{end}"
+        start = index
         if end:
             require(count(check["scheduled_seconds"]) == end, "wrong checkpoint time")
-            start = index
             while index < len(rows) and rows[index]["scheduled_seconds"] <= end:
                 totals[rows[index]["result"]] += 1
                 index += 1
             require(index > start and rows[index-1]["elapsed_seconds"] >= end,
                     "missing checkpoint observation")
         pin = check["snapshot_sha256"]
-        (seq, head), size, saved = store.verify_snapshot(root / label, pin)
+        (seq, head), size, saved = store.verify_snapshot(root / label, pin, include_probes=True)
         journal = store.journal_bytes(root / (label + ".json"))
         manifest["journals"][label] = store.digest(journal)
         inventory = json.loads(journal, object_pairs_hook=unique)
@@ -133,6 +159,13 @@ def verify_history(root, seconds, policy):
         require(list(saved.items())[:len(old_rows)] == list(old_rows.items())
                 and all(entries.get(key) == value for key, value in old_journal.items()),
                 "previous receiver or sender record changed")
+        if end:
+            new_records = list(saved.items())[len(old_rows):]
+            unconfirmed.extend(check_probes(rows, start, index, new_records, entries))
+        else:
+            attempts = count(soak["first"]["observations"])
+            require(1 <= attempts <= 10 and seq == 1 and next(iter(saved.values()))["probe"] == attempts - 1,
+                    "wrong initial probe")
         expected = dict(result, committed=seq, chain_sha256=head, snapshot_sha256=pin, wire_bytes=size)
         if end:
             expected["scheduled_seconds"] = end
@@ -147,6 +180,7 @@ def verify_history(root, seconds, policy):
                          ("expired_after_stage", "expired-after-stage"), ("lost_receipts", "no-receipt")):
         require(count(summary[label]) == totals[state], "wrong run totals")
     return dict(result, policy=policy, duration_seconds=seconds, scheduled_samples=len(rows),
+                unconfirmed_samples=unconfirmed,
                 snapshots=1+len(ends), history_sha256=store.digest(store.canonical(manifest)))
 
 

@@ -327,7 +327,18 @@ python3 -I scripts/verify_retention_history.py ./lab-output-soak \
 
 The [history verifier](../scripts/verify_retention_history.py) checks each
 backup and receipt, the order of receiver records and continuity of the
-sender entries. It also recomputes the initial error estimate and checks
+sender entries. It matches the synthetic trace sequence to each observation.
+The initial probe uses IDs 0 through 9. Timed probes start at 100 and
+advance once per actual sample, even when a sample stays local. Skipping a
+scheduled slot does not consume a probe number.
+
+Inspect `unconfirmed_samples` when a response is missing. Each entry lists
+the probe number, scheduled elapsed seconds and whether the verified backup
+contains its two spans. Presence requires a matching sender binding. Absence
+refers only to the checked archive. Neither result authorizes a replay or
+changes the sender's receipt state.
+
+The verifier also recomputes the initial error estimate and checks
 the recorded admission limits on staged attempts. The redacted diagnostics
 cannot reconstruct the sender's private source identities or its final
 live clock check. The verifier compares observation times and decisions

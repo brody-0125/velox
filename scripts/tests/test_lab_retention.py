@@ -404,7 +404,7 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(error.returncode, 1)
         self.assertNotIn(one["delivery_id"].encode(), error.stdout + error.stderr)
 
-    def make_history(self, lost=False):
+    def make_history(self, lost=False, stored=False, accepted_probe=101):
         # Four independently closed SQLite copies. An expired attempt has no
         # receiver row, so checking only the final database would miss its loss.
         entries = []
@@ -412,13 +412,16 @@ class RetentionTests(unittest.TestCase):
         with store.open_archive(self.root, create=True) as archive:
             for end in range(4):
                 if end in (0, 2):
-                    entry = item(end)
-                    entry["response_sha256"] = store.digest(self.save(archive, end))
+                    probe = accepted_probe if end else 0
+                    entry = item(probe)
+                    entry["response_sha256"] = store.digest(self.save(archive, probe))
                     entries.append(entry)
                 elif end == 1:
-                    entries.append(item(end, "clock-expired"))
+                    entries.append(item(100, "clock-expired"))
                 elif lost:
-                    entries.append(item(end, "delivery-unknown"))
+                    if stored:
+                        self.save(archive, 102)
+                    entries.append(item(102, "delivery-unknown"))
                 name = f"checkpoint-{end}" if end else "initial"
                 pin = archive.snapshot(self.base / name)
                 journal = ledger(entries)
@@ -440,7 +443,7 @@ class RetentionTests(unittest.TestCase):
                        fresh_post_stage_measurement=True, watchdog_seconds=120, skipped_slots=0,
                        slowest_process_ns=100_000_000, over_12_seconds=0, accepted=2, expired=0,
                        expired_after_stage=1, local_only=int(not lost), lost_receipts=int(lost))
-        record = dict(first={"result": "accepted", "evidence": evidence},
+        record = dict(first={"result": "accepted", "evidence": evidence, "observations": 1},
                       first_archive=points[0], checkpoints=points[1:],
                       summary=summary)
         doc = dict(release="HOLD", operational_retention=False, real_utc_accuracy=False, soak=record)
@@ -517,10 +520,39 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(output.returncode, 2)
         data = json.loads(output.stdout)
         self.assertEqual((data["unknown_absent"], data["unknown_stored"]), (1, 0))
+        self.assertEqual(data["unconfirmed_samples"],
+                         [{"probe": 102, "scheduled_seconds": 3, "present_in_snapshot": False}])
         self.assertFalse(data["automatic_replay"])
         check = subprocess.run(cmd + ["--sha256", data["history_sha256"]], capture_output=True, timeout=10)
         self.assertEqual(check.returncode, 2)
         self.assertEqual(json.loads(check.stdout), dict(data, checked_against_pin=True))
+
+    def test_receipt_lost_after_storage_keeps_probe_unconfirmed(self):
+        cmd = self.make_history(lost=True, stored=True)
+        output = subprocess.run(cmd + ["--capture"], capture_output=True, timeout=10)
+        self.assertEqual(output.returncode, 2)
+        data = json.loads(output.stdout)
+        self.assertEqual((data["unknown_absent"], data["unknown_stored"], data["accepted_matched"]), (0, 1, 2))
+        self.assertEqual(data["unconfirmed_samples"],
+                         [{"probe": 102, "scheduled_seconds": 3, "present_in_snapshot": True}])
+
+    def test_probe_sequence_must_match_the_observation_even_with_valid_receipts(self):
+        self.make_history(accepted_probe=103)
+        with self.assertRaisesRegex(ValueError, "probe outside checkpoint"):
+            history.verify_history(self.base, 3, "recheck")
+
+    def test_probe_order_distinguishes_an_unused_slot_from_a_lost_receipt(self):
+        rows = [dict(result="no-receipt", scheduled_seconds=60), dict(result="local-only", scheduled_seconds=120),
+                dict(result="accepted", scheduled_seconds=240), dict(result="no-receipt", scheduled_seconds=300)]
+        records = [("a", {"probe": 100}), ("b", {"probe": 102})]
+        journal = {"a": {"state": "delivery-unknown"}, "b": {"state": "http-accepted"}}
+        self.assertEqual(history.check_probes(rows, 0, 4, records, journal), [
+            {"probe": 100, "scheduled_seconds": 60, "present_in_snapshot": True},
+            {"probe": 103, "scheduled_seconds": 300, "present_in_snapshot": False}])
+        for bad in (records[::-1], records[:1]*2, [("a", {"probe": 101}), records[1]],
+                    [records[0], ("b", {"probe": 103})]):
+            with self.assertRaises(ValueError):
+                history.check_probes(rows, 0, 4, bad, journal)
 
     def test_rollover_never_uses_event_time_for_automatic_pruning(self):
         with store.open_archive(self.root, create=True) as archive:
