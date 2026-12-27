@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import clock_sources_lab as pair
 import clock_recovery_lab as recovery
+import clock_path_lab as path_lab
 import lab_retention as store
 import otel_recovery_fixture as queue
 import retention_calendar as calendar
@@ -41,6 +42,21 @@ def ledger(items):
 
 
 class RetentionTests(unittest.TestCase):
+    def test_one_way_delay_must_reach_the_measured_interval(self):
+        queue = dict(kind="netem", handle="30:", packets=19, drops=0)
+        ok = dict(root_delay_ns=75_000_000, nts_authenticated=True, last_polls_received=True)
+        short = dict(ok, root_delay_ns=30_000)
+        self.assertEqual(path_lab.verify_delay([queue], [ok, short, ok], 75),
+                         dict(delayed_packets=19, dropped_packets=0, median_root_delay_ns=75_000_000))
+        for bad in (dict(queue, packets=0), dict(queue, drops=1), dict(queue, handle="10:")):
+            with self.assertRaises(ValueError):
+                path_lab.verify_delay([bad], [ok], 75)
+        with self.assertRaises(ValueError):
+            path_lab.verify_delay([queue], [ok, short, short, dict(ok, last_polls_received=False),
+                                            dict(ok, nts_authenticated=False), None], 75)
+        with self.assertRaises(ValueError):
+            path_lab.verify_delay([queue], [None, dict(ok, last_polls_received=False)], 75)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

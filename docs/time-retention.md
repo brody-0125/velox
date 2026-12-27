@@ -151,11 +151,14 @@ scripts/test-time-retention.sh ./lab-output-faults
 
 The wrapper creates private network, mount and PID namespaces. It mounts
 a private `/run` and a separate 96 KiB filesystem for the full-disk test.
-Only the loopback interface is present. Addresses in `192.0.2.0/24` on
-that interface exercise the nonlocal Rust checks. Both chrony processes use
+The default tests use only loopback. Addresses in `192.0.2.0/24` on
+that interface exercise the nonlocal Rust checks. The one-way delay test
+adds a private bridge and two virtual Ethernet pairs. Both chrony processes use
 [`-x`](https://chrony-project.org/doc/4.8/chronyd.html) with system-clock
-control disabled. The wrapper drops the clock and administration capabilities
-after setup. The emulated reference and the client share the host clock.
+control disabled. The wrapper drops clock control, network administration
+and mount privileges for both time endpoints. Only the isolated bridge
+supervisor retains administration privileges to set up the links and read
+queue counters. The emulated reference and the client share the host clock.
 The default combined-source test uses two addresses of the same server.
 
 Inspect `report.json`. The tests cover an untrusted CA, plain NTP, a mixed
@@ -248,6 +251,31 @@ At 75 ms, require estimates above budget for every authenticated recent poll,
 zero usable readings and a local-only probe. Check the measured fields in
 `samples.jsonl` and the stored count in `report.json`. The configured delay
 describes the loopback queue. Use the chrony reports for the observed delay.
+
+### Delay one direction between the time endpoints
+
+To test path asymmetry, use a private bridge between two network
+namespaces. The Linux kernel must support bridges, veth pairs,
+[PRIO](https://man7.org/linux/man-pages/man8/tc-prio.8.html),
+[flower](https://man7.org/linux/man-pages/man8/tc-flower.8.html) and
+netem. The setup process creates the namespaces under the private `/run`.
+Neither endpoint can administer the network or change the clock.
+
+```bash
+scripts/test-time-retention.sh ./lab-output-request-low --delay-ms 5 request
+scripts/test-time-retention.sh ./lab-output-request-high --delay-ms 75 request
+scripts/test-time-retention.sh ./lab-output-reply-low --delay-ms 5 reply
+scripts/test-time-retention.sh ./lab-output-reply-high --delay-ms 75 reply
+```
+
+Only the chosen direction of UDP time traffic crosses the delayed queue.
+The key exchange and local telemetry receiver stay outside it. A queue on
+the endpoint itself can precede the [kernel transmit timestamp](https://docs.kernel.org/networking/timestamping.html).
+Check both the queue counters and the path the clock actually observed.
+Require delayed packets, zero queue drops and a median root delay of at
+least 90% of the configured delay among authenticated recent polls.
+This is a fixture check. The same 50 ms admission limit applies throughout.
+The endpoints still share a host clock.
 
 ## Separate elapsed time from event timestamps
 

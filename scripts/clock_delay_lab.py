@@ -8,8 +8,7 @@ import lab_retention as store
 import time_retention_lab as lab
 
 
-def exercise(delay):
-    lab.setup()
+def observe(delay):
     lab.OUT.mkdir(mode=0o700)
     with store.open_archive(lab.ROOT, create=True):
         pass
@@ -22,7 +21,7 @@ def exercise(delay):
         report = lab.clock()
         return report if suitable(report) else None
 
-    with lab.upstream(), lab.client():
+    with lab.client():
         rows = [lab.wait_for(first, "authenticated sample", 45)]
         for _ in range(59):
             time.sleep(.25)
@@ -53,6 +52,8 @@ if __name__ == "__main__":
     store.require(delay_ms in {"5", "75"}, "unexpected delay")
     lab.BIN, lab.OUT = Path(binary).absolute(), Path(out).absolute()
     lab.ROOT = lab.OUT / "archive"
-    data = store.canonical(exercise(int(delay_ms)))
+    lab.setup()
+    with lab.upstream():
+        data = store.canonical(observe(int(delay_ms)))
     (lab.OUT / "report.json").write_bytes(data + b"\n")
     print(data.decode())
