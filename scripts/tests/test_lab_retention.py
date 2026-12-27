@@ -21,6 +21,7 @@ import lab_retention as store
 import otel_recovery_fixture as queue
 import retention_calendar as calendar
 import test_otel_recovery as docker_lab
+import test_collector_jaeger as delayed
 import time_retention_lab as lab
 import verify_retention_history as history
 
@@ -42,6 +43,30 @@ def ledger(items):
 
 
 class RetentionTests(unittest.TestCase):
+    def test_delayed_jaeger_window_bounds_storage_separately_from_event_age(self):
+        rows = []
+        unit = 10**9
+        for s, label, seen in ((0, "admission", None), (2, "stopped", None), (63, "offline-end", None),
+                               (64, "empty", [0]), (66, "restored", [32]), (70, "after-restart", [32]),
+                               (126, "new-admission", None), (127, "second", [32, 32]),
+                               (196, "after-event-age", [32, 32]), (230, "before-restored-expiry", [32, 32]),
+                               (261, "after-restored-expiry", [0, 32]), (265, "after-second-restart", [0, 32])):
+            age = [s*unit] + ([(s-126)*unit] if s >= 126 else [])
+            rows.append(dict(label=label, visible=seen, event_age_ns=age,
+                             wall_ns=s*unit, active_ns=s*unit, boot_ns=s*unit))
+        delayed.check_window(rows, 60, 180)
+        for index, change in ((2, dict(boot_ns=61*unit)), (4, dict(visible=[31])),
+                              (8, dict(visible=[0, 32])), (9, dict(wall_ns=246*unit)),
+                              (10, dict(active_ns=245*unit)), (11, dict(visible=[32, 32])),
+                              (11, dict(event_age_ns=[265*unit, 1]))):
+            trial = deepcopy(rows)
+            trial[index].update(change)
+            with self.assertRaises(RuntimeError):
+                delayed.check_window(trial, 60, 180)
+        for i in (8, 9):
+            rows[i]["visible"] = [0, 32]
+        delayed.check_window(rows, 60, 180)
+
     def test_one_way_delay_must_reach_the_measured_interval(self):
         queue = dict(kind="netem", handle="30:", packets=19, drops=0)
         ok = dict(root_delay_ns=75_000_000, nts_authenticated=True, last_polls_received=True)

@@ -9,6 +9,7 @@ HOLD. Each path uses a separate receiver and a separate set of probes.
 | Rust exporter to the reference receiver | Exact `commit-v1` receipt over mutual TLS (mTLS) | Compare a closed backup with the sender journal |
 | OpenTelemetry Collector to a test backend | Count HTTP 200 responses for the outage experiment | Recover the persistent queue and compare all normalized spans with the generated inputs |
 | Direct OTLP to Jaeger with Badger | Count HTTP 200 responses from the local test instance | Query both groups of synthetic traces before and after expiry and restart |
+| Restored Collector queue to Jaeger with Badger | Count admission at the Collector while Jaeger is absent | Query the same trace IDs after restoration, at the event age limit and across the storage window |
 
 ## Decide whether to send
 
@@ -412,6 +413,48 @@ The test pins the version because it uses Jaeger's
 [internal query interface](https://www.jaegertracing.io/docs/1.76/architecture/apis/#http-json-internal).
 A missing query result shows a change in visibility. Physical deletion,
 retention in backups and legal hold enforcement require separate evidence.
+
+## Query traces after a delayed queue restore
+
+Use [the combined test](../scripts/test_collector_jaeger.py) to distinguish
+elapsed time in the Collector queue from time in query storage. Use the same
+three pinned Linux amd64 images as the preceding tests. Run their short
+`--pull` examples first if the images are absent. The combined test runs
+without pulling images. It publishes no ports and uses separate mTLS
+credentials at Collector ingress and Jaeger ingress. Only the isolated
+fixture queries the loopback HTTP API. All time fields are synthetic.
+
+```bash
+python3 -I scripts/test_collector_jaeger.py
+python3 -I scripts/test_collector_jaeger.py --hold-seconds 14400 --ttl-seconds 43200
+```
+
+The default holds the stopped queue for one minute with a three-minute
+Badger TTL. The longer command uses a four-hour hold and a twelve-hour TTL.
+Allow the sum of both intervals plus time for startup, checks and restarts.
+The queue must stay offline for at least 60 seconds and at most a third
+of the TTL. The maximum test TTL is 18 hours. Capture standard output and
+the progress log separately. Save the queue hash from the log at shutdown.
+
+1. Admit 32 synthetic traces while the backend is absent. Observe a refused
+   connection, kill the Collector and hash the closed queue. Copy the queue
+   to a fresh volume after the hold. Check the digest before and after copying.
+2. Confirm that none of the 32 IDs is visible before starting the replacement
+   Collector. Check both spans of every trace after drain and again after
+   killing and restarting Jaeger. These queries bound the first storage time.
+3. Send 32 more traces through the live Collector. Observe both groups
+   before the first event timestamp reaches the TTL. Record visibility
+   again after it crosses the TTL while the oldest possible stored copy
+   is still younger. Keep the actual result for that interval.
+4. After a full TTL from the first confirmed drain, require the first group
+   to be absent and the newer group to remain intact. Repeat after another
+   forced restart. Compare active, boot and wall times in `checks`.
+
+The test uses the Compose example's Jaeger 1.76.0 for compatibility.
+[Jaeger v1 support ended on 31 December 2025](https://github.com/jaegertracing/jaeger/issues/6321).
+Keep it isolated. Before field use, select a supported deployment and repeat
+the tests against its storage and deletion policies. Set an explicit limit
+on queue residence if the retention requirement starts at event creation.
 
 ## Evidence still needed for release
 
