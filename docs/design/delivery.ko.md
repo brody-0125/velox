@@ -18,6 +18,12 @@ flowchart TD
 
 전송에 앞서 배치를 `delivery-unknown`으로 기록합니다. 전송 전에 시계 근거가 만료되면 `clock-expired`로 남깁니다. 유효한 영수증을 확인하고 기록을 원자적으로 교체해야 `http-accepted`가 됩니다. 일반 HTTP 수락만으로 하위 저장소의 영속성을 판단할 수 없습니다. [영수증 정책](../guarded-egress.ko.md)과 [쓰기 한도](../local-spool-write-budgets.ko.md)를 함께 확인합니다.
 
+## 저장 한도 검사
+
+[HTTP 전송 전 저장](../../crates/delivery/velox-spool/src/delivery.rs)은 모든 등급에서 중복 ID를 검사합니다. 디렉터리 잠금을 유지한 상태로 [한 번 순회](../../crates/delivery/velox-spool/src/write_budget.rs)해 같은 등급의 저널 개수와 크기를 합산합니다. 쓰기 예산이 켜져 있으면 같은 순회에서 저널과 일반 세그먼트, 교체 중인 임시 파일을 함께 집계합니다. 이미 저장된 파일을 교체할 때도 새 파일 크기를 예산에 포함합니다.
+
+집계 결과는 잠금을 해제하면 폐기합니다. 재시작이나 다른 작성자의 변경이 다음 검사에 반영되며, 순회 비용은 여전히 파일 수에 비례합니다. [회귀 테스트](../../crates/delivery/velox-spool/tests/delivery.rs)에서 한도 경계, 미완료 파일, 링크, 권한 변경을 확인합니다.
+
 ## 불변 조건과 회귀 테스트
 
 | ID | 보장할 동작 | 테스트 |

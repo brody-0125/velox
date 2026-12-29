@@ -9,9 +9,13 @@ A consumer needs to distinguish a stopped vehicle from a missing speed measureme
 ## From input to projection
 
 1. [Canonical validation](../../crates/signals/velox-canonical-validate/src/lib.rs) checks stable IDs, ranges and the listen-only model. The [YAML reader](../../crates/signals/velox-canonical-validate/src/yaml.rs) bounds input to 1 MiB and applies structural limits. External projection keys stay outside this registry.
-2. The runtime [catalog](../../crates/runtime/velox-runtime/src/lib.rs) resolves a replay ID and normalizes its value. An unknown ID or malformed quality code stops the entire replay before publication. A known signal outside its range produces an invalid frame. Readers expose a null value for that frame, even if the stored placeholder is zero.
+2. The runtime [catalog](../../crates/runtime/velox-runtime/src/catalog.rs) resolves a replay ID and normalizes its value. An unknown ID or malformed quality code stops the entire replay before publication. A known signal outside its range produces an invalid frame. Readers expose a null value for that frame, even if the stored placeholder is zero.
 3. The [VSS adapter](../../crates/signals/velox-vss-adapter/src/lib.rs) reads frames through shared IPC, consults the host boot clock and applies the [overlay](../../adapters/vss/canonical_to_vss.yaml). Conversion is one-way. Changing a VSS path does not allocate another numeric ID.
 4. A separate [contract validator](../../crates/signals/velox-contracts/src/lib.rs) checks event fields for the [delivery path](delivery.md). It does not decode replay records. The guard checks payload integrity and offload eligibility.
+
+## Shared ingestion rules
+
+Both readers load [SignalLimits](../../crates/signals/velox-canonical-validate/src/quality.rs) from each relevant definition. The runtime checks every signal. VSS looks up mapped entries only. After frame validation and lookup, each reader supplies its own read time. The evaluator rejects clock regression, gives invalid data precedence over expiry and returns the ingestion age. The adapter can still reject an unrepresentable conversion. [ADR 0004](../decisions/0004-ingestion-quality.md) explains the boundary.
 
 ## Boundary example
 
@@ -25,6 +29,8 @@ The [registry](../../canonical_model/signals.yaml) defines speed 101 in m/s with
 | 8, already stale | 1 ms | STALE | null |
 
 Invalidity takes precedence over expiration. Ingestion age alone cannot bound sensor capture age. The [subscription API](../subscription-freshness.md) requires additional timing evidence. The [typed v2 fixtures](../typed-observation-contract.md) have a separate validator and do not extend the v1 runtime input.
+
+[Channel bindings](../signal-providers.md#wheel-reference) preserve wheel position and reject GNSS ground speed as vehicle speed, even when both use m/s.
 
 ## Invariants
 
