@@ -78,6 +78,8 @@ jobs:
         run: cargo clippy --locked --offline --workspace --all-targets -- -D warnings
       - name: Run Rust workspace tests
         run: cargo test --locked --offline --workspace
+      - name: Verify measurement replay against host fault schedules
+        run: python3 tests/embedded/test_measurement_replay.py -v
       - name: Run golden differential tests
         run: python3 tests/diff/run_phase3_diff.py
       - name: Run Python tests

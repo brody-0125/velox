@@ -19,7 +19,7 @@
 | [canonical-validate](../../crates/signals/velox-canonical-validate/Cargo.toml) | — | — |
 | [contracts](../../crates/signals/velox-contracts/Cargo.toml) | — | — |
 | [vss-adapter](../../crates/signals/velox-vss-adapter/Cargo.toml) | canonical-validate, shm-ipc, os-adapters | — |
-| [runtime](../../crates/runtime/velox-runtime/Cargo.toml) | canonical-validate, shm-ipc, os-adapters, wasm-host, metrics-ns, metrics-exporter, spool | contracts, ota-audit |
+| [runtime](../../crates/runtime/velox-runtime/Cargo.toml) | canonical-validate, shm-ipc, os-adapters, wasm-host, metrics-ns, spool | contracts, ota-audit |
 | [shm-ipc](../../crates/runtime/velox-shm-ipc/Cargo.toml) | metrics-ns | — |
 | [wasm-host](../../crates/runtime/velox-wasm-host/Cargo.toml) | — | — |
 | [metrics-ns](../../crates/observability/velox-metrics-ns/Cargo.toml) | — | — |
@@ -32,7 +32,7 @@
 | [bearer-arbiter](../../crates/platform/velox-bearer-arbiter/Cargo.toml) | — | — |
 | [ota-audit](../../crates/platform/velox-ota-audit/Cargo.toml) | — | — |
 
-15개 패키지 사이에 일반 의존 관계 22개와 개발 전용 관계 2개가 있습니다. 표에서는 공통 접두사 `velox-`를 생략했습니다. 런타임은 VSS 실행 파일을 자식 프로세스로 호출합니다. 반면 표본 선택 타입을 가져오는 경로에는 exporter와 bridge가 포함됩니다. Zenoh 구현체가 bridge의 인터페이스를 사용하므로 bridge만 빌드할 때는 네이티브 라이브러리가 필요하지 않습니다.
+15개 패키지 사이에 일반 의존 관계 21개와 개발 전용 관계 2개가 있습니다. 표에서는 공통 접두사 `velox-`를 생략했습니다. 런타임은 VSS 실행 파일을 자식 프로세스로 호출합니다. 런타임과 exporter가 metrics-ns의 표본 선택 코드를 공유하면서 일반 의존 관계가 22개에서 21개로 줄었습니다. [ADR 0003](../decisions/0003-sampling.ko.md)에 변경 근거를 정리했습니다. Zenoh 구현체가 bridge의 인터페이스를 사용하므로 bridge만 빌드할 때는 네이티브 라이브러리가 필요하지 않습니다.
 
 ## 변경 전후 비교
 
