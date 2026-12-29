@@ -8,7 +8,7 @@ English / [한국어](observability.ko.md)
 
 | Caller | Data and state | Result |
 | --- | --- | --- |
-| [Replay metrics process](../../crates/runtime/velox-runtime/src/cli.rs) | Reads frames, records ingestion age and counts sampler decisions. | Writes a local summary with `remote_exported=false`. |
+| [Replay metrics process](../../crates/runtime/velox-runtime/src/cli/observer/metrics.rs) | Reads frames, records ingestion age and counts sampler decisions. | Writes a local summary with `remote_exported=false`. |
 | [MetricsExporter::tick](../../crates/observability/velox-metrics-exporter/src/lib.rs) | Takes a histogram snapshot, computes a drop delta and drains a bounded number of traces. | Appends an interval to the spool and keeps one pending interval in memory on failure. |
 | [OtlpExportPipeline](../../crates/observability/velox-metrics-exporter/src/export_pipeline.rs) | Combines a sampler, guarded dispatcher and dictionary compressor. | Produces an export outcome. A caller must still handle transport and receipts. |
 

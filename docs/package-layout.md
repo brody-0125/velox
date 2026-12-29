@@ -64,7 +64,9 @@ Start with [signals.yaml](../canonical_model/signals.yaml) for ranges and units.
 
 ### velox-runtime
 
-[`lib.rs`](../crates/runtime/velox-runtime/src/lib.rs) loads the catalog, normalizes samples, evaluates freshness and invokes Wasm rules. [`cli.rs`](../crates/runtime/velox-runtime/src/cli.rs) reads replay records and runs the collector and observers. The binaries select their roles.
+[`lib.rs`](../crates/runtime/velox-runtime/src/lib.rs) re-exports the public API. [`catalog.rs`](../crates/runtime/velox-runtime/src/catalog.rs) loads signals and evaluates ingestion age. [`observation.rs`](../crates/runtime/velox-runtime/src/observation.rs) applies Wasm scoring to eligible values.
+
+[`cli.rs`](../crates/runtime/velox-runtime/src/cli.rs) parses arguments and prepares replay. The [observer loop](../crates/runtime/velox-runtime/src/cli/observer.rs) attaches the reader, tracks losses and writes output. It handles diagnostic output and spool appends directly. [Sentinel](../crates/runtime/velox-runtime/src/cli/observer/sentinel.rs) records quarantine and scores. [Metrics](../crates/runtime/velox-runtime/src/cli/observer/metrics.rs) aggregates frames and emits one summary.
 
 | Entry point | Responsibility |
 | --- | --- |
