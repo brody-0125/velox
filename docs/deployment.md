@@ -1,5 +1,7 @@
 # Local deployment profiles
 
+English / [한국어](deployment.ko.md)
+
 Use the local replay first. The deployment files describe a finite synthetic job and are not validated production manifests.
 
 ## Native Linux

@@ -1,5 +1,7 @@
 # Local spool write budgets and target evidence
 
+English / [한국어](local-spool-write-budgets.ko.md)
+
 The local NDJSON spool can enforce exclusive byte allowances by class
 and a shared write-attempt limit. These limits bound writes from a single
 cooperating queue. They do not reserve physical disk blocks or demonstrate

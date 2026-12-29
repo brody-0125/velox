@@ -1,5 +1,7 @@
 # Local diagnostic JSONL compatibility
 
+English / [한국어](diag-compatibility.ko.md)
+
 The [provider and consumer manifest](../contracts/local-diag-observation.v1.json) describes the `canonical_observation` records that `local_diag_cli` writes to `diag.jsonl` during a local replay. The consumer in this contract is `check_diag_compat.py`. The contract excludes shared-memory layouts, UDP frames, Wasm modules, and third-party readers.
 
 The existing JSON Lines format has no inline version marker. Keep the versioned provider manifest with the output as a sidecar and pass it explicitly to the reader. The command checks the declared contract and the records supplied to it; it cannot infer a file's original producer or authenticate its manifest.

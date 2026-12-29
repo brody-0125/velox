@@ -1,6 +1,8 @@
 # Velox
 
-**Building my own observability stack for vehicles and edge devices in Rust.**
+English / [한국어](README.ko.md)
+
+Building my own observability stack for vehicles and edge devices in Rust.
 
 Velox is a read-only edge observability runtime. It tracks the quality of vehicle signals and the health of the pipeline that processes them. You can run a synthetic replay on Linux without a vehicle or a telemetry backend.
 
@@ -8,11 +10,11 @@ Velox is a read-only edge observability runtime. It tracks the quality of vehicl
 
 A speed reading of zero can tell you that a vehicle has stopped. What should a consumer see if the last reading has expired, or if the sensor reports a value outside its range?
 
-I started Velox to work through questions like these by building the runtime myself. I want to know when an observation is still usable, how much data a slow reader missed, and what to keep when local storage fills up.
+I started Velox to work through questions like these by building the runtime myself. I wanted to see how much data a slow reader misses and what the runtime can retain when storage fills up.
 
 ## Quick start
 
-Use Linux x86-64 with Rust 1.100.1, a C compiler, Bash, OpenSSL 3 and Python 3.11 or later. From the repository root, fetch the locked dependencies once and run the example in a **new** output directory.
+Use Linux x86-64 with Rust 1.100.1, a C compiler, Bash, OpenSSL 3 and Python 3.11 or later. From the repository root, fetch the locked dependencies once. Choose a fresh output path for every run. The script creates the directory and refuses an existing one.
 
 ```bash
 cargo fetch --locked
@@ -21,13 +23,13 @@ python3 scripts/verify_replay_outputs.py --example ./replay-output
 cat ./replay-output/sentinel.jsonl
 ```
 
-The [example](examples/replay.jsonl) publishes four observations. Five independent readers process the same sealed snapshot. The verifier checks frame order, counts, local-only metrics and how the readers handle unusable values.
+The [example](examples/replay.jsonl) publishes four observations. Five independent readers process the same sealed snapshot. The verifier compares the frame order in the four JSON Lines files and checks the metrics count. It also checks that the sentinel and VSS adapter suppress unusable values.
 
 | Frame | Input | What to look for in `sentinel.jsonl` |
 | --- | --- | --- |
 | 1 | Speed of 10 m/s | The value is usable until its 100 ms ingestion TTL expires. |
 | 2 | Steering angle of 0.25 rad | The same freshness rule applies. |
-| 3 | Speed of 1,000 m/s | The registry rejects the value as `INVALID`. |
+| 3 | Speed of 1,000 m/s | The collector publishes the frame with quality `INVALID`. |
 | 4 | Speed of 8 m/s, marked stale | The reader preserves the `STALE` status. |
 
 Stale and invalid observations have a null value and a null rule score. Check `metrics.json` for the distribution of time since ingestion. The replay uses the local boot clock and sends no telemetry over the network.
@@ -38,7 +40,7 @@ Stale and invalid observations have a null value and a null rule score. Check `m
 | --- | --- |
 | Read-only observation | The runtime exposes signals without issuing vehicle commands. |
 | Explicit quality | The [registry](canonical_model/signals.yaml) defines signal units, ranges and freshness limits. |
-| Independent readers | Each observer has its own cursor. The optional live ring reports overruns when a reader falls behind. |
+| Independent readers | Each observer has its own cursor. The optional named ring reports overruns when a reader falls behind. |
 | Resource limits | Wasm rules run with fuel, memory and epoch limits. The spool enforces a storage budget. |
 | Local retention | The spool supports recovery. Transport acceptance alone does not authorize deleting a segment. |
 | Transport independence | The same canonical signal definitions support local diagnostics and a read-only VSS projection. |
@@ -59,7 +61,7 @@ flowchart TD
   C --> H[Diagnostics]
 ```
 
-The [runtime architecture](docs/architecture.md) also covers the named POSIX ring for concurrent readers. OTLP over HTTP and native Zenoh-pico loopback have [separate verification paths](docs/validation.md#native-zenoh-pico). The default build works without a native Zenoh-pico installation.
+The [runtime architecture](docs/architecture.md) also covers the named POSIX ring for concurrent readers. The workspace tests exercise OTLP over HTTP. For native Zenoh-pico loopback, follow the [separate build instructions](docs/validation.md#native-zenoh-pico). The default build works without a native Zenoh-pico installation.
 
 ## Engineering notes
 
@@ -80,12 +82,14 @@ See [verification and benchmarks](docs/validation.md), [runtime CI](docs/ci-veri
 
 The [design baseline](docs/design/README.md) links package dependencies and invariants to regression tests. [Architecture decisions](docs/decisions/README.md) explain changes to those boundaries.
 
-Use the [package layout](docs/package-layout.md) to find the Rust module and tests behind a behavior.
+Use the [package layout](docs/package-layout.md) to find the Rust module and tests behind a behavior. When updating a guide, keep commands and detailed procedures in English. Update the adjacent Korean companion in the same change and link lengthy procedures to their English sections.
 
-- **Signals** — [Observation contracts](docs/contracts.md), [SDV profile](docs/sdv-observation-profile.md), [typed fixtures](docs/typed-observation-contract.md) and [IDL trade-offs](docs/observation-idl-review.md)
-- **Vehicle configurations** — [Blueprint catalog](docs/vehicle-blueprint.md), [diagrams](docs/vehicle-blueprint-renderer.md), [revision comparison](docs/vehicle-blueprint-diff.md) and [evidence](docs/vehicle-blueprint-evidence.md)
-- **Operations** — [Local deployment](docs/deployment.md), [Linux process boundaries](docs/software-boundaries.md), [guarded egress](docs/guarded-egress.md) and [time and retention](docs/time-retention.md)
-- **Review** — [Security boundaries](docs/security.md), [image inventory](docs/image-evidence.md), [requirements traceability](docs/requirement-traceability.md) and [acceptance criteria](docs/runtime-acceptance-review.md)
+| Task | Guides |
+| --- | --- |
+| Define signals | [Observation contracts](docs/contracts.md), [SDV profile](docs/sdv-observation-profile.md), [typed fixtures](docs/typed-observation-contract.md) and [IDL trade-offs](docs/observation-idl-review.md) |
+| Compare configurations | [Blueprint catalog](docs/vehicle-blueprint.md), [diagrams](docs/vehicle-blueprint-renderer.md), [revision comparison](docs/vehicle-blueprint-diff.md) and [evidence](docs/vehicle-blueprint-evidence.md) |
+| Operate the runtime | [Local deployment](docs/deployment.md), [Linux process boundaries](docs/software-boundaries.md), [guarded egress](docs/guarded-egress.md) and [time and retention](docs/time-retention.md) |
+| Review evidence | [Security boundaries](docs/security.md), [image inventory](docs/image-evidence.md), [requirements traceability](docs/requirement-traceability.md) and [acceptance criteria](docs/runtime-acceptance-review.md) |
 
 ## Project status
 

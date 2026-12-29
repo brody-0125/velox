@@ -1,10 +1,12 @@
 # Delivery
 
-[Design baseline](README.md) · [Source map](../package-layout.md#delivery)
+English / [한국어](delivery.ko.md)
+
+[Design baseline](README.md) / [Source map](../package-layout.md#delivery)
 
 ## Admission and dispatch
 
-The [guard](../../crates/delivery/velox-egress-guard/src/lib.rs) checks a concrete subject and bounded envelope against [signal contracts](signals.md). The [bridge](../../crates/delivery/velox-bridge/src/lib.rs) admits guarded events, holds normal traffic for batching and handles critical events separately. Check admission before changing an existing batch. Compression preserves the relationship between the original batch and its encoded bytes.
+The [guard](../../crates/delivery/velox-egress-guard/src/lib.rs) checks a concrete subject and bounded envelope against [signal contracts](signals.md). The [bridge](../../crates/delivery/velox-bridge/src/lib.rs) admits guarded events, holds normal traffic for batching and handles critical events separately. The bridge checks admission before changing an existing batch. Compression preserves the relationship between the original batch and its encoded bytes.
 
 A process-local [role assertion](../local-service-access.md) and a [Linux sender check](../software-boundaries.md) supply different evidence. Local enqueue, a native publish and an HTTP response also describe different outcomes. The optional [Zenoh sink](../../crates/delivery/velox-zenoh-sys/src/lib.rs) requires native support for a successful send and is scoped to loopback. Its batch encoding cannot be used as a standard OTLP HTTP body.
 
@@ -22,11 +24,11 @@ flowchart TD
     D -->|Valid receipt and atomic replacement| G[http-accepted]
 ```
 
-Staging binds the delivery identity, endpoint, wire bytes and count before sending. Losing the reply leaves uncertainty even if the receiver committed. Reopening the queue does not grant a second automatic send. An accepted record binds the response and replaces the staged plaintext. Ordinary HTTP acceptance cannot demonstrate downstream durability. The [commit profile](../guarded-egress.md) adds a stricter receipt check. Use [recovery checks](../time-retention.md) to examine storage separately.
+Staging binds the delivery identity, endpoint, wire bytes and count before sending. Losing the reply leaves uncertainty even if the receiver committed. Reopening the queue does not grant a second automatic send. After the sink validates the receipt, the spool atomically replaces the staged plaintext with a record bound to that response. Ordinary HTTP acceptance cannot demonstrate downstream durability. The [commit profile](../guarded-egress.md) adds a stricter receipt check. Use [recovery checks](../time-retention.md) to examine storage separately.
 
 ## Storage pressure
 
-The [bounded queue](../../crates/delivery/velox-spool/src/write_budget.rs) accounts for class allowances in each directory and shares one attempt window across primary and fallback storage. Temporary replacement bytes count. A failed attempt can consume allowance without changing the visible segment. Budget counters describe that queue instance, not total filesystem consumption. The [write budget guide](../local-spool-write-budgets.md) covers exhaustion and recovery.
+The [bounded queue](../../crates/delivery/velox-spool/src/write_budget.rs) accounts for class allowances in each directory and shares one attempt window across primary and fallback storage. Temporary replacement bytes count. A failed attempt can consume allowance without changing the visible segment. Budget counters cover one queue instance. Measure filesystem consumption separately. The [write budget guide](../local-spool-write-budgets.md) covers exhaustion and recovery.
 
 ## Invariants
 

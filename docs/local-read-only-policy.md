@@ -1,5 +1,7 @@
 # Offline read-only policy manifests
 
+English / [한국어](local-read-only-policy.ko.md)
+
 `velox_ota_audit::local_policy` verifies and records signed policy metadata for a
 local runtime. It does not install software, operate a vehicle, load a production
 trust store, or change the runtime. The only policy value is the audit-view

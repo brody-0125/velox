@@ -1,8 +1,10 @@
 # Verification and benchmark results
 
+English / [한국어](validation.ko.md)
+
 ## Test scope
 
-All results in this guide concern the local synthetic replay. They do not establish ARM64, hardware-in-the-loop (HIL), or vehicle results. The tables identify the tested revision and verification scope; consult the [runtime CI guide](ci-verification.md) for the workflow configuration.
+These results cover synthetic workloads on development and CI hosts. They do not establish ARM64, hardware-in-the-loop (HIL), or vehicle results. The tables identify the tested revision and verification scope; consult the [runtime CI guide](ci-verification.md) for the workflow configuration.
 
 ### Verified CI snapshot
 
@@ -123,7 +125,7 @@ A 32,768-byte dictionary was trained on 1,024 deterministic synthetic batches an
 | 2 | 103,256 | 82,207 | 6.975 | 9.183 |
 | 3 | 103,327 | 81,909 | 8.802 | 10.896 |
 
-The experiment excludes model distribution, transport headers, training amortization and real telemetry. At level 1, the dictionary reduced compressed bytes by approximately 20.2% for this synthetic workload. Levels 2 and 3 took more compression CPU time in the observed run. Repeated measures on the intended target are needed before choosing a production level.
+The experiment excludes model distribution, transport headers, training amortization and real telemetry. At level 1, the dictionary reduced compressed bytes by approximately 20.2% for this synthetic workload. At levels 2 and 3, compression with the dictionary took longer in this run. Repeated measures on the intended target are needed before choosing a production level.
 
 Reproduce the training and raw metrics:
 
@@ -133,7 +135,7 @@ scripts/train_zstd_dict.sh ./dictionary-output
 
 ## What remains unverified
 
-No physical vehicle, ARM64 target, safety MCU, hardware security module, actual radio network, production camera, Docker runtime or Ankaios cluster was available for this verification. No HIL completion or safety qualification is claimed. The evidence workflow must not create synthetic PASS records under a real HIL label.
+The initial local verification had no Docker runtime. Hosted CI now exercises the offline image and Collector recovery. Neither environment establishes behavior on a physical vehicle, ARM64 target, safety MCU, hardware security module, actual radio network, production camera or Ankaios cluster. No HIL completion or safety qualification is claimed. The evidence workflow must not create synthetic PASS records under a real HIL label.
 
 External hardware evidence can be inventoried with the [unexecuted HIL template](../release/examples/hil-report-template.md). The inventory's exit gate stays HOLD even when files are present; independent evidence review remains necessary.
 
@@ -146,7 +148,7 @@ External hardware evidence can be inventoried with the [unexecuted HIL template]
 
 ## Offline source restoration
 
-The vendor script copies the locked dependency sources into a new directory, switches to an empty Cargo home and a separate target directory, and runs the workspace with network-disabled Cargo resolution.
+The vendor script copies the locked dependency sources into a new directory. It uses an empty Cargo home and a separate target directory to run the workspace with Cargo networking disabled.
 
 ```bash
 scripts/verify-offline-vendor.sh ./offline-vendor

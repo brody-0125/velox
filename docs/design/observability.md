@@ -1,6 +1,8 @@
 # Observability
 
-[Design baseline](README.md) · [Source map](../package-layout.md#observability)
+English / [한국어](observability.ko.md)
+
+[Design baseline](README.md) / [Source map](../package-layout.md#observability)
 
 ## Three paths through the code
 
@@ -10,13 +12,13 @@
 | [MetricsExporter::tick](../../crates/observability/velox-metrics-exporter/src/lib.rs) | Takes a histogram snapshot, computes a drop delta and drains a bounded number of traces. | Appends an interval to the spool and keeps one pending interval in memory on failure. |
 | [OtlpExportPipeline](../../crates/observability/velox-metrics-exporter/src/export_pipeline.rs) | Combines a sampler, guarded dispatcher and dictionary compressor. | Produces an export outcome. A caller must still handle transport and receipts. |
 
-The replay binary and exporter library have similar names. Running the first path does not exercise the other two.
+The replay binary and exporter library have similar names. The replay process counts sampling decisions locally. It never calls the interval exporter or the HTTP sink.
 
 ## Producer and consumer
 
 The [SPSC trace ring](../../crates/observability/velox-metrics-ns/src/trace_ring.rs) packs a 16-bit stage and a 48-bit timing delta into one slot. A full ring and an oversized delta both increment the drop counter. That counter alone cannot distinguish slow consumption from out-of-range measurements. This is separate from a shared telemetry reader's overrun counter.
 
-The exporter retries its pending interval before draining another one. Default settings permit up to 512 trace entries per tick. A positive drop delta or a p99.9 histogram upper bound above the configured deadline selects the critical class. A persistent spool failure can therefore delay draining and produce more drops. The in-memory retry slot does not survive process exit.
+The exporter retries its pending interval before draining another one. Default settings permit up to 512 trace entries per tick. The exporter marks the interval critical if it detects new drops or if the p99.9 upper bound exceeds the configured deadline. A persistent spool failure can therefore delay draining and produce more drops. The in-memory retry slot does not survive process exit.
 
 ## Sampling and time
 

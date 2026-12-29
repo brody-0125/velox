@@ -1,5 +1,7 @@
 # IDL selection for offline observation providers
 
+English / [한국어](observation-idl-review.ko.md)
+
 Prefer a small, versioned logical contract for observations and separate
 catalog metadata. Protocol Buffers is the first candidate to validate for
 generated interfaces. Avro is a candidate for schema-resolved data

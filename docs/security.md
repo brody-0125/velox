@@ -1,6 +1,8 @@
 # Security boundaries and known gaps
 
-Velox is designed to exercise observation boundaries in a local runtime. It is not a qualified vehicle operating system, and production use requires a separate safety and security assessment.
+English / [한국어](security.ko.md)
+
+This guide lists the checks that Velox enforces during local replay and in its optional transport paths. It is not a qualified vehicle operating system, and production use requires a separate safety and security assessment.
 
 ## Enforced runtime boundaries
 
@@ -8,7 +10,7 @@ Velox is designed to exercise observation boundaries in a local runtime. It is n
 - The signal sentinel gives a guest no WASI, host imports or vehicle-control API.
 - The host applies fuel, memory and epoch interruption limits. A trapped guest is quarantined; no vehicle rollback or reboot occurs.
 - [Guarded egress](guarded-egress.md) accepts only telemetry or audit subjects and unambiguous JSON. Remote sends require time trust for every observation. Native Zenoh-pico also checks current session trust and allows TCP loopback only.
-- The HTTP exporter stages the entire batch before transfer. A bounded JSON receipt retires it atomically. Off-host requests require mutual TLS and measured time evidence.
+- The HTTP exporter stages the entire batch before transfer. After validating the receipt, it asks the spool to replace the pending record atomically. Off-host requests require mutual TLS and measured time evidence.
 - The [Linux runtime](software-boundaries.md) uses sealed replay by default and provides an opt-in service gate bound to live child processes.
 - Offline release evidence requires signature, artifact hash, compatibility and replay validation before inspection. It never installs the artifact.
 - Local canary evaluation produces a recommendation for review. It never selects vehicles, advances a release ring or pushes a deployment.

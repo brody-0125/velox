@@ -1,5 +1,7 @@
 # Linux observation boundaries and recovery
 
+English / [한국어](software-boundaries.ko.md)
+
 Use this profile for synthetic, finite observations. The vehicle-control
 surface remains empty. All time and size limits below are test defaults.
 
@@ -44,7 +46,7 @@ refuses malformed or repeated requests, and applies the existing service
 role matrix. The sequence is local to one grant. Recreate the gate when
 replacing a process. A compromised authorized child, privileged kernel
 credentials, or execution of a different program within that child remain
-supervisor concerns. The [in-process harness](local-service-access.md)
+supervisor concerns. The [in-process test interface](local-service-access.md)
 still accepts synthetic identities for direct tests.
 
 ## Measure the local clock

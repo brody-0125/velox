@@ -1,5 +1,7 @@
 # Verify time and retained traces in the local runtime
 
+English / [한국어](time-retention.ko.md)
+
 Use this procedure to check when a synthetic trace may leave a process and
 which batches survived a collector restart. Keep the release decision on
 HOLD. Each path uses a separate receiver and a separate set of probes.
@@ -194,7 +196,7 @@ python3 -I scripts/retention_calendar.py ./replay-output-calendar
 The first two commands each observe 20 hours of monotonic time. The first
 requests a new measurement before HTTP. The second uses the original reading
 for both checks. Both start with a confirmed transfer and then sample once
-per minute. Each hour, the harness stops the receiver, reopens the database,
+per minute. Each hour, the test script stops the receiver, reopens the database,
 verifies a backup copy and compares the sender ledger. After 10 hours it
 restores the verified backup into a fresh directory and continues there.
 At the end it verifies the first backup again.

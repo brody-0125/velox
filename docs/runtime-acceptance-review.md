@@ -1,5 +1,7 @@
 # Review acceptance for offline replay evidence
 
+English / [한국어](runtime-acceptance-review.ko.md)
+
 Use this checklist to review whether a result from the synthetic observation
 runtime supports a particular acceptance criterion. Keep the criterion, the
 observed result, and the evidence scope separate. A passing test or a local

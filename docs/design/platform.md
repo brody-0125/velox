@@ -1,8 +1,10 @@
 # Platform
 
-[Design baseline](README.md) · [Source map](../package-layout.md#platform)
+English / [한국어](platform.ko.md)
 
-The platform directory groups three independent concerns. Only the OS adapter depends on another package in this directory. It uses the arbiter's input types. The offline audit package has no normal workspace dependencies.
+[Design baseline](README.md) / [Source map](../package-layout.md#platform)
+
+The platform directory groups three independent concerns. The only dependency within the directory runs from the OS adapter to the arbiter. The adapter uses the arbiter's input types. The offline audit package has no normal workspace dependencies.
 
 ## Clock evidence
 
@@ -17,7 +19,7 @@ The [bearer arbiter](../../crates/platform/velox-bearer-arbiter/src/lib.rs) carr
 | Observation | Policy consequence |
 | --- | --- |
 | Boot time regresses | Reset dwell and select offline. |
-| Time is untrusted or voltage reaches cutoff | Block forwarding through the selected bearer. |
+| Time is untrusted or voltage reaches cutoff | Reset dwell timers and return the offline state. |
 | Strong Wi-Fi without verification | Signal strength alone cannot establish Wi-Fi eligibility. |
 | Verified Wi-Fi weakens | Separate thresholds and hold times reduce switching. Loss of verification removes Wi-Fi immediately. |
 | Cellular usage falls after hitting the hard cap | A lower reading alone cannot reset the latch. A trusted change of billing cycle allows reevaluation. |

@@ -1,5 +1,7 @@
 # 0001 — Group packages by responsibility and preserve Cargo identities
 
+English / [한국어](0001-workspace-groups.ko.md)
+
 | Field | Value |
 | --- | --- |
 | Status | Accepted, recorded retrospectively |
@@ -14,11 +16,11 @@ The [first change](https://github.com/brody-0125/velox/commit/662be4f413ccd214b1
 
 ## Decision
 
-Keep one Cargo workspace. Group packages under `signals`, `runtime`, `observability`, `delivery` and `platform`. Keep package identities, features, binary names and Rust module boundaries intact. The categories help navigation and do not enforce a dependency order. For example, the VSS adapter consumes IPC types from the runtime directory.
+Keep one Cargo workspace. Group packages under `signals`, `runtime`, `observability`, `delivery` and `platform`. Keep package identities, features, binary names and Rust module boundaries intact. Directory names help readers find packages. Cargo manifests define dependency direction. For example, the VSS adapter consumes IPC types from the runtime directory.
 
 ## Consequences and migration
 
-Commands using `cargo test -p velox-runtime` keep working. Tools passing a manifest path must use [the new runtime manifest](../../crates/runtime/velox-runtime/Cargo.toml). Fixture includes, benchmark references and source links move with the packages. Rebuild image evidence because source paths participate in the inventory. Revert path changes together if reverting the layout. This move changed no persisted record format.
+Commands using `cargo test -p velox-runtime` keep working. Tools passing a manifest path must use [the new runtime manifest](../../crates/runtime/velox-runtime/Cargo.toml). Fixture includes, benchmark references and source links move with the packages. Rebuild image evidence because source paths participate in the inventory. A rollback must restore the directory layout and its references together. This move changed no persisted record format.
 
 ## Verification
 

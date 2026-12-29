@@ -1,5 +1,7 @@
 # SDV observation capability profile
 
+English / [한국어](sdv-observation-profile.ko.md)
+
 Velox defines its own minimum observation profile for the offline replay.
 The profile identifies useful data families and records which observations
 the existing runtime implements. It does not prescribe mandatory equipment

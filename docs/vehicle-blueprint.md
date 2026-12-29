@@ -1,5 +1,7 @@
 # Offline vehicle blueprint catalog
 
+English / [한국어](vehicle-blueprint.ko.md)
+
 A blueprint describes a synthetic vehicle configuration and its logical
 observation capabilities. It references the existing semantic profile rather
 than extending the numeric registry. It is not an OEM wiring description,

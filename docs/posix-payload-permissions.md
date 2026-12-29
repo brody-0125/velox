@@ -1,5 +1,7 @@
 # POSIX shared-memory payload permissions and recovery
 
+English / [한국어](posix-payload-permissions.ko.md)
+
 The Linux POSIX ring keeps its control header in the first system page and
 starts frame slots at the next page boundary. The producer maps both
 regions read-write. A consumer maps the control page read-write for its

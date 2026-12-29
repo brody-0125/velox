@@ -1,5 +1,7 @@
 # Catalog-backed wheel speeds for the local runtime
 
+English / [한국어](local-wheel-signal-catalog.ko.md)
+
 The canonical registry now includes linear speed for all four wheel corners.
 This change adds three float64 signals to finite offline replay; it does not
 add a CAN decoder or a vehicle binding.

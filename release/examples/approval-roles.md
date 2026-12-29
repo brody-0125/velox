@@ -1,5 +1,7 @@
 # Release evidence role template
 
+English / [한국어](approval-roles.ko.md)
+
 These roles define responsibilities only. Assign actual authorized people and organizational responsibilities before any real release evaluation.
 
 | Role | Responsibility |

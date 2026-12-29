@@ -1,6 +1,8 @@
 # Runtime
 
-[Design baseline](README.md) · [Source map](../package-layout.md#runtime)
+English / [한국어](runtime.ko.md)
+
+[Design baseline](README.md) / [Source map](../package-layout.md#runtime)
 
 ## Process boundaries
 
@@ -28,13 +30,13 @@ The [sealed supervisor](../../crates/runtime/velox-runtime/src/cli/sealed_replay
 | Named POSIX SPMR | Cooperating processes own role leases. Writes can replace the oldest retained frame. | Readers can miss frames. Rebind after a generation change. |
 | In-process SPSC | One producer and consumer share a bounded ring. | A full ring rejects the new write. |
 
-The [POSIX reader](../../crates/runtime/velox-shm-ipc/src/posix_spmr.rs) checks slot versions during reads. The last reported overrun cursor is process-local. Do not sum per-process deltas across restarts as a continuous loss history. See [mapping permissions](../posix-payload-permissions.md) for the limits of cooperative access.
+The [POSIX reader](../../crates/runtime/velox-shm-ipc/src/posix_spmr.rs) checks slot versions during reads. The last reported overrun cursor is process-local. After a restart, summing these deltas cannot reconstruct a continuous loss history. See [mapping permissions](../posix-payload-permissions.md) for the limits of cooperative access.
 
 ## Rules and recovery
 
 The runtime supplies eligible observations to the [pooled Wasm host](../../crates/runtime/velox-wasm-host/src/pooled_host.rs). Default limits include 1,000,000 fuel units, 32 memory pages and a 25 ms execution timeout. These settings do not guarantee a wall-clock deadline. The runtime forwards `jit` and `aot` features explicitly. The image loads verified precompiled code in the AOT-only profile.
 
-A quarantined rule can lose its score while a separate reader keeps processing. A failed child process instead stops the sealed supervisor. [Lifecycle readiness](../observer-lifecycle.md) describes process dependencies. [Subscription freshness](../subscription-freshness.md) separately describes a source and signal.
+When the host quarantines a rule, the sentinel withholds its score. Other readers can continue processing frames. A failed child process instead stops the sealed supervisor. [Lifecycle readiness](../observer-lifecycle.md) describes process dependencies. [Subscription freshness](../subscription-freshness.md) separately describes a source and signal.
 
 ## Invariants
 

@@ -1,13 +1,15 @@
 # Signals
 
-[Design baseline](README.md) · [Source map](../package-layout.md#signals)
+English / [한국어](signals.ko.md)
+
+[Design baseline](README.md) / [Source map](../package-layout.md#signals)
 
 A consumer needs to distinguish a stopped vehicle from a missing speed measurement. The registry defines what a number means. The runtime decides whether that measurement is still usable when a reader sees it.
 
 ## From input to projection
 
 1. [Canonical validation](../../crates/signals/velox-canonical-validate/src/lib.rs) checks stable IDs, ranges and the listen-only model. The [YAML reader](../../crates/signals/velox-canonical-validate/src/yaml.rs) bounds input to 1 MiB and applies structural limits. External projection keys stay outside this registry.
-2. The runtime [catalog](../../crates/runtime/velox-runtime/src/lib.rs) resolves a replay ID and normalizes its value. An unknown ID or malformed quality code fails the finite input. A known signal outside its range produces an invalid frame. Its stored placeholder is never a usable measurement.
+2. The runtime [catalog](../../crates/runtime/velox-runtime/src/lib.rs) resolves a replay ID and normalizes its value. An unknown ID or malformed quality code stops the entire replay before publication. A known signal outside its range produces an invalid frame. Readers expose a null value for that frame, even if the stored placeholder is zero.
 3. The [VSS adapter](../../crates/signals/velox-vss-adapter/src/lib.rs) reads frames through shared IPC, consults the host boot clock and applies the [overlay](../../adapters/vss/canonical_to_vss.yaml). Conversion is one-way. Changing a VSS path does not allocate another numeric ID.
 4. A separate [contract validator](../../crates/signals/velox-contracts/src/lib.rs) checks event fields for the [delivery path](delivery.md). It does not decode replay records. The guard checks payload integrity and offload eligibility.
 

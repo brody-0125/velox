@@ -1,5 +1,7 @@
 # NNNN — Decision title
 
+English / [한국어](template.ko.md)
+
 | Field | Value |
 | --- | --- |
 | Status | Proposed |
@@ -11,7 +13,7 @@
 
 ## Context
 
-What behavior or constraint requires a choice? Which failure or cost can a reader reproduce?
+Identify the constraint and describe how to reproduce the failure or measure the cost.
 
 ## Options
 

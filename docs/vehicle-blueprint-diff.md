@@ -1,5 +1,7 @@
 # Compare offline vehicle blueprint revisions
 
+English / [한국어](vehicle-blueprint-diff.ko.md)
+
 The comparison tool reports differences between two validated synthetic
 blueprint catalogs. The comparison operates on declared inventories and
 referenced semantic profiles, not on measured vehicle availability, physical

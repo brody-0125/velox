@@ -1,6 +1,8 @@
 # Architecture and data flow
 
-Velox maintains a transport-independent canonical registry. The offline replay executable accepts canonical JSON Lines records, adds a local monotonic ingestion timestamp and publishes a validated frame. It does not decode raw CAN or connect to an ECU.
+English / [한국어](architecture.ko.md)
+
+Velox maintains a transport-independent canonical registry. The replay executable validates the entire JSON Lines input before publication. It timestamps each frame using the local boot clock. It does not decode raw CAN or connect to an ECU.
 
 ## Default replay
 
@@ -53,7 +55,7 @@ See [direct dependencies](design/README.md#direct-package-dependencies) for Carg
 
 ## Interprocess communication
 
-The logical frame is 64 bytes, aligned to 64 bytes. The shared slot is larger because it stores a version and atomic words. The POSIX ring uses an odd/even version check to reject torn snapshots. Revision 4 aligns payload slots to a page boundary.
+The logical frame is 64 bytes, aligned to 64 bytes. A ring slot also stores a version and atomic words, so it occupies more space than the frame. The POSIX ring uses an odd/even version check to reject torn snapshots. Revision 4 aligns payload slots to a page boundary.
 
 Single producer, single consumer (SPSC) mode rejects the newest write when full. SPMR mode overwrites the oldest retained entry so a slow reader cannot block the producer. A reader reports its cumulative overrun delta on successful delivery. Its process-local last-reported value does not survive reader restart.
 
@@ -61,7 +63,7 @@ Separate open file description (OFD) locks coordinate cooperating Linux processe
 
 ## Observation quality and time
 
-A registry entry defines a signal ID, unit, example numeric range and ingestion time to live (TTL). The collector converts invalid input to an explicit invalid quality rather than a valid zero. Consumers emit null for stale or invalid data.
+Each registry entry defines a signal ID, unit, numeric range and time to live (TTL) measured from ingestion. An unknown signal ID or malformed record stops replay before publication. An out-of-range reading for a known signal produces a frame with invalid quality. Consumers emit null for stale or invalid data.
 
 The replay timestamps represent local ingestion, not the sensor's measurement time. Velox never synthesizes a UTC timestamp from boot time. The local replay marks time as untrusted; its metrics do not go to an external sink.
 

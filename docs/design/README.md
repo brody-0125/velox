@@ -1,6 +1,8 @@
 # Velox design baseline
 
-This is the behavioral reference for the first internal refactors after [PR #72](https://github.com/brody-0125/velox/pull/72). The initial snapshot is [da71a57](https://github.com/brody-0125/velox/tree/da71a57da102f1a28f49189c5bc79f633795793a), the merge of [6be158e](https://github.com/brody-0125/velox/commit/6be158e3f0e5710f1c50171c8514db4240fe3057). Both commits have the same source tree. The scope is synthetic Linux replay and separately exercised library paths. Hardware timing, fleet behavior and production deployment remain unverified.
+English / [한국어](README.ko.md)
+
+This is the behavioral reference for the first internal refactors after [PR #72](https://github.com/brody-0125/velox/pull/72). The reference revision is [da71a57](https://github.com/brody-0125/velox/tree/da71a57da102f1a28f49189c5bc79f633795793a), the merge of [6be158e](https://github.com/brody-0125/velox/commit/6be158e3f0e5710f1c50171c8514db4240fe3057). Both commits have the same source tree. The scope is synthetic Linux replay and separately exercised library paths. Hardware timing, fleet behavior and production deployment remain unverified.
 
 Use the [package layout](../package-layout.md) to locate a file, [architecture](../architecture.md) to trace a process and the following pages to decide what a change must preserve.
 
@@ -14,7 +16,7 @@ Use the [package layout](../package-layout.md) to locate a file, [architecture](
 
 ## Direct package dependencies
 
-Each row names the consumer and its immediate workspace dependencies. Names omit the common `velox-` prefix. Follow the package link to inspect its manifest. These are Cargo edges, independent of which processes the example starts.
+Each row names the consumer and its immediate workspace dependencies. Names omit the common `velox-` prefix. Follow the package link to inspect its manifest. The table excludes third-party crates and process launches.
 
 | Package | Normal | Development only |
 | --- | --- | --- |
@@ -57,8 +59,8 @@ for checkout in ../velox-baseline .; do
 done
 ```
 
-For each affected invariant, run the named test in both checkouts. For example, run `cargo test --locked --offline -p velox-spool lost_receipt_cannot_clear_the_unknown_batch_or_allow_a_second_send` and confirm a test actually ran. The tables name regression witnesses. A passing example covers the tested inputs only. Consult [verification](../validation.md) for optional native and AOT profiles.
+For each affected invariant, run the named test in both checkouts. For example, run `cargo test --locked --offline -p velox-spool lost_receipt_cannot_clear_the_unknown_batch_or_allow_a_second_send` and confirm a test actually ran. Each row links a regression test to one behavior. Check the assertions before extending a result to other inputs. Consult [verification](../validation.md) for optional native and AOT profiles.
 
 Record the two revisions, features, platform, observed outcomes and any skipped checks in the PR. Compare semantic states, counts and ordering. Process IDs, nonces, elapsed times and the freshness of initially valid samples can vary. Source path changes also affect the image inventory. This snapshot establishes no performance threshold.
 
-Keep these pages current with code changes. Preserve invariant IDs across moves and link any replaced guarantee to the [decision record](../decisions/README.md) that changed it. Git retains the earlier wording. The original snapshot link above stays fixed.
+Keep the snapshot link fixed. Update the current behavior and tests together, following the [decision record](../decisions/README.md) rules for retiring an invariant.

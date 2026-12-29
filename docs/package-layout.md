@@ -1,5 +1,7 @@
 # Package layout
 
+English / [한국어](package-layout.ko.md)
+
 Start with the behavior you want to change. The [architecture guide](architecture.md) shows how processes exchange data. This guide maps that behavior to the Rust packages, source modules and tests that implement it.
 
 | Change | Start here | Check the boundary |
