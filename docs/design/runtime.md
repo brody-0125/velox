@@ -42,6 +42,8 @@ The runtime supplies eligible observations to the [pooled Wasm host](../../crate
 
 When the host quarantines a rule, the sentinel withholds its score. Other readers can continue processing frames. A failed child process instead stops the sealed supervisor. [Lifecycle readiness](../observer-lifecycle.md) describes process dependencies. [Subscription freshness](../subscription-freshness.md) separately describes a source and signal.
 
+[Finite providers](../signal-providers.md) share batch preparation across both v1 publishers. The separate measurement API preserves source positions and timing evidence.
+
 ## Invariants
 
 | ID | Behavior to preserve | Regression test |

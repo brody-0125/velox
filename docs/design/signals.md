@@ -30,6 +30,8 @@ The [registry](../../canonical_model/signals.yaml) defines speed 101 in m/s with
 
 Invalidity takes precedence over expiration. Ingestion age alone cannot bound sensor capture age. The [subscription API](../subscription-freshness.md) requires additional timing evidence. The [typed v2 fixtures](../typed-observation-contract.md) have a separate validator and do not extend the v1 runtime input.
 
+[Channel bindings](../signal-providers.md#wheel-reference) preserve wheel position and reject GNSS ground speed as vehicle speed, even when both use m/s.
+
 ## Invariants
 
 | ID | Behavior to preserve | Regression test |

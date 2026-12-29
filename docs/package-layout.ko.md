@@ -28,6 +28,8 @@
 
 HTTP 전용 스레드와 메트릭은 [writer.rs](../crates/observability/velox-metrics-exporter/src/http_sink/writer.rs)에서 관리합니다.
 
+[유한 입력 공급자](signal-providers.ko.md)의 JSONL 해석은 `provider.rs`, 일괄 검증은 `ingest.rs`, 채널 바인딩은 `measurement.rs`에서 확인합니다.
+
 ```bash
 cargo test --locked --offline -p velox-spool
 cargo tree --locked --offline -e normal -i velox-spool --workspace
