@@ -8,8 +8,8 @@ use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 
 mod receipt;
 mod writer;
-pub use writer::{SpoolWriter, WriterMetrics};
 use writer::Store;
+pub use writer::{SpoolWriter, WriterMetrics};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireFormat {
@@ -148,7 +148,8 @@ impl ResilientOtlpHttpSink {
         spool: &mut PersistentTelemetryQueue,
         current: Option<&ClockEvidence>,
     ) -> Result<SinkReceipt, SinkError> {
-        self.send_checked(outcome, Store::Inline(spool), current, false).await
+        self.send_checked(outcome, Store::Inline(spool), current, false)
+            .await
     }
 
     /// Opt in to a second local chronyd reading on the Tokio blocking pool
@@ -160,7 +161,8 @@ impl ResilientOtlpHttpSink {
         spool: &mut PersistentTelemetryQueue,
         current: &ClockEvidence,
     ) -> Result<SinkReceipt, SinkError> {
-        self.send_checked(outcome, Store::Inline(spool), Some(current), true).await
+        self.send_checked(outcome, Store::Inline(spool), Some(current), true)
+            .await
     }
 
     async fn send_checked(
@@ -247,16 +249,18 @@ impl ResilientOtlpHttpSink {
             Store::Dedicated(_) => {
                 let endpoint = endpoint.to_vec();
                 let wire = wire.to_vec();
-                spool.apply(move |q| q.stage_http(class(urgent), &records, &endpoint, &wire)).await
+                spool
+                    .apply(move |q| q.stage_http(class(urgent), &records, &endpoint, &wire))
+                    .await
             }
         }
-            .map_err(|e| {
-                if e.kind() == io::ErrorKind::AlreadyExists {
-                    SinkError::Rejected("duplicate_delivery".into())
-                } else {
-                    SinkError::Spool(e)
-                }
-            })?;
+        .map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                SinkError::Rejected("duplicate_delivery".into())
+            } else {
+                SinkError::Spool(e)
+            }
+        })?;
         let Some(pending) = pending else {
             return Ok(SinkReceipt::LocallyPersisted);
         };
@@ -284,7 +288,8 @@ impl ResilientOtlpHttpSink {
         };
         if !authorized {
             spool
-                .apply(move |q| q.expire_http_before_send(pending)).await
+                .apply(move |q| q.expire_http_before_send(pending))
+                .await
                 .map_err(SinkError::Spool)?;
             return Err(SinkError::Rejected("expired_host_time".into()));
         }
@@ -296,7 +301,8 @@ impl ResilientOtlpHttpSink {
         let response_sha256 =
             receipt::check(response, self.commit_receipt.then_some(&pending)).await?;
         spool
-            .apply(move |q| q.acknowledge_http(pending, response_sha256)).await
+            .apply(move |q| q.acknowledge_http(pending, response_sha256))
+            .await
             .map_err(SinkError::Spool)?;
         Ok(SinkReceipt::AcceptedByHttpEndpoint)
     }
@@ -329,7 +335,8 @@ async fn persist(
         item["delivery"] = json!(delivery);
     }
     queue
-        .apply(move |q| q.append_records(class(urgent), &items, Some(true))).await
+        .apply(move |q| q.append_records(class(urgent), &items, Some(true)))
+        .await
         .map_err(SinkError::Spool)
 }
 #[cfg(test)]
