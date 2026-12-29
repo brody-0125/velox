@@ -25,7 +25,10 @@ fn exporter_paths_preserve_sampling_identity_and_priority() {
     input.is_error = true;
     assert_eq!(sampler.decide(&input), EmitImmediate("SPAN_ERROR"));
     input.spool_tmpfs_fallback_delta = 1;
-    assert_eq!(sampler.decide(&input), EmitImmediate("SPOOL_TMPFS_FALLBACK"));
+    assert_eq!(
+        sampler.decide(&input),
+        EmitImmediate("SPOOL_TMPFS_FALLBACK")
+    );
     input.shm_drop_delta = 1;
     assert_eq!(sampler.decide(&input), EmitImmediate("SHM_FRAME_LOSS"));
     input.is_anti_rollback_err = true;
