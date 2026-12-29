@@ -48,7 +48,15 @@ impl From<ErrorSpec> for RawAccuracy {
         match raw {
             ErrorSpec::Unknown {} => Self::Unknown,
             ErrorSpec::NoMeasurementError {} => Self::NoMeasurementError,
-            ErrorSpec::Symmetric { bias, deviation, scale } => Self::Symmetric { bias, deviation, scale },
+            ErrorSpec::Symmetric {
+                bias,
+                deviation,
+                scale,
+            } => Self::Symmetric {
+                bias,
+                deviation,
+                scale,
+            },
         }
     }
 }
@@ -63,7 +71,11 @@ impl SourceSample {
             return Err(io_error("invalid source record"));
         }
         match &self.result {
-            Payload::Reading { raw, scale, accuracy } => Ok(RawResult::Reading {
+            Payload::Reading {
+                raw,
+                scale,
+                accuracy,
+            } => Ok(RawResult::Reading {
                 raw: *raw,
                 scale: *scale,
                 accuracy: (*accuracy).into(),

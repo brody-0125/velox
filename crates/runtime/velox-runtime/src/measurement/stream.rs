@@ -63,7 +63,12 @@ impl Stream {
         }
     }
 
-    pub fn accept(&mut self, input: Measurement, now: BootStamp, uncertainty: Option<u64>) -> Value {
+    pub fn accept(
+        &mut self,
+        input: Measurement,
+        now: BootStamp,
+        uncertainty: Option<u64>,
+    ) -> Value {
         let mut withdrawal = None;
         let mut fault = None;
         let mut accuracy = None;

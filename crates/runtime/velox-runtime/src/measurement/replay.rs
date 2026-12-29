@@ -98,10 +98,7 @@ struct Receiver {
 
 impl Receiver {
     fn new(yaml: &str, m: Manifest) -> io::Result<Self> {
-        if m.contract != "measurement-replay/1"
-            || m.registry_version != "1.1"
-
-        {
+        if m.contract != "measurement-replay/1" || m.registry_version != "1.1" {
             return Err(io_error("unsupported replay or registry"));
         }
         let sessions = Sessions::new(m.sessions)?;
@@ -236,12 +233,15 @@ impl Receiver {
                 }
                 Capture::Unknown {} => CaptureTime::Unknown,
             };
-            let ingest = BootStamp { epoch: now.epoch, ns: ingest_ns };
+            let ingest = BootStamp {
+                epoch: now.epoch,
+                ns: ingest_ns,
+            };
             let raw = sample.raw()?;
             let input = if let Some(binding) = self.bindings.get(&session.session_id) {
-                let captured = binding.capture(
-                    &sample.channel, sample.sequence, &sample.unit, raw, capture,
-                ).map_err(io_error)?;
+                let captured = binding
+                    .capture(&sample.channel, sample.sequence, &sample.unit, raw, capture)
+                    .map_err(io_error)?;
                 binding.receive(captured, ingest).map_err(io_error)?
             } else {
                 if !self.bindings.is_empty() || sample.channel != "GroundSpeed" {
