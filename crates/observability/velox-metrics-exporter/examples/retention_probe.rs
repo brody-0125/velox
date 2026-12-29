@@ -9,8 +9,8 @@ use std::{
 };
 use velox_metrics_exporter::http_sink::SpoolWriter;
 use velox_metrics_exporter::{
-    ExportOutcome, OtlpExportPipeline, ResilientOtlpHttpSink, SinkError, SinkReceipt,
-    SpanObservation, SpanSampleInput,
+    ExportOutcome, OtlpExportPipeline, RejectionKind, ResilientOtlpHttpSink, SinkError,
+    SinkReceipt, SpanObservation, SpanSampleInput,
 };
 use velox_metrics_ns::OtelTraceContext;
 use velox_os_adapters::{host_clock, VehicleOsAdapter};
@@ -102,12 +102,12 @@ async fn main() {
         };
         match sent {
             Ok(SinkReceipt::AcceptedByHttpEndpoint) => "accepted",
-            Err(SinkError::Rejected(reason)) if reason == "unverified_host_time" => "expired",
-            Err(SinkError::Rejected(reason)) if reason == "expired_host_time" => {
-                "expired-after-stage"
-            }
-            Err(SinkError::Rejected(reason)) if reason == "invalid_response" => "invalid-receipt",
-            Err(SinkError::Rejected(reason)) => panic!("unexpected rejection: {reason}"),
+            Err(error @ SinkError::Rejected(_)) => match error.rejection_kind() {
+                Some(RejectionKind::UnverifiedHostTime) => "expired",
+                Some(RejectionKind::ExpiredHostTime) => "expired-after-stage",
+                Some(RejectionKind::InvalidResponse) => "invalid-receipt",
+                _ => panic!("unexpected rejection {error}"),
+            },
             Err(SinkError::Spool(error)) => panic!("journal error: {:?}", error.kind()),
             Err(SinkError::Client(_)) => "no-receipt",
             _ => panic!("unexpected HTTP outcome"),
