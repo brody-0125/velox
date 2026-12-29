@@ -218,6 +218,44 @@ class MeasurementReplay(unittest.TestCase):
         self.execute(normal()+[deliver(4, 60*MS, session=dict(A, generation=9))], bad=True)
         self.execute(normal(), manifest("wheel-reference"), bad=True)
 
+    def test_shared_embedded_vectors(self):
+        def replay(name):
+            path = ROOT / "tests/embedded" / name
+            result = subprocess.run([self.binary, MODEL, path], capture_output=True,
+                                    timeout=15, check=True, text=True)
+            return list(map(json.loads, result.stdout.splitlines()))
+
+        rows = replay("restart.jsonl")
+        self.assertEqual([view(r, FL)["value"] for r in rows],
+                         [None, None, 12.5, None, None, None, 8.0, 8.0, None])
+        self.assertEqual(view(rows[4], FL)["recovery"], [1, 3])
+        self.assertEqual(rows[4]["input"]["reason"], "old_generation")
+        self.assertEqual(rows[-1]["input"]["reason"], "duplicate")
+        self.assertEqual(view(rows[-1], FL)["reason"], "expired")
+        rows = replay("withdrawal.jsonl")
+        self.assertEqual([view(r)["value"] for r in rows],
+                         [None, None, 12.5, None, None, None, 12.5])
+        self.assertEqual(view(rows[2])["accuracy"]["deviation"], 0.3)
+        self.assertEqual(view(rows[3])["reason"], "temporarily_unavailable")
+        self.assertEqual(view(rows[3])["position"], [1, 4])
+
+    def test_accuracy_and_strict_source_representation(self):
+        for accuracy in [dict(kind="unknown"), dict(kind="no_measurement_error")]:
+            event = deliver(1, 0)
+            event["sample"]["result"]["accuracy"] = accuracy
+            row, = self.execute([event], manifest(recovery=1))
+            self.assertEqual(view(row)["accuracy"], accuracy)
+            self.assertEqual(view(row)["value"], 12.5)
+        event = deliver(1, 0)
+        event["sample"]["result"]["scale"] = -3
+        self.execute([event], bad=True)
+        event = deliver(1, 0)
+        del event["now_uncertainty_ns"]
+        self.execute([event], bad=True)
+        self.execute([dict(tick(0), sample={})], bad=True)
+        self.execute([tick(0)] * 4097, bad=True)
+        self.execute(normal(), bad=True, suffix='{"kind":"tick","kind":"tick"}')
+
     def test_checked_in_schedule_and_accuracy(self):
         proc = subprocess.run([self.binary, MODEL, EXAMPLE], text=True, check=True,
                               capture_output=True, timeout=15)

@@ -3,7 +3,7 @@ use super::{
     session::{Session, Sessions, Transition},
     stream::Stream,
     wire::SourceSample,
-    Binding, BoundSource, Fault, Measurement, Sample,
+    Binding, BoundSource, Fault, Measurement, RawResult, Sample,
 };
 use crate::{
     io_error,
@@ -238,6 +238,10 @@ impl Receiver {
                 ns: ingest_ns,
             };
             let raw = sample.raw()?;
+            let scale = if self.bindings.is_empty() { -6 } else { -3 };
+            if matches!(&raw, RawResult::Reading { scale: actual, .. } if *actual != scale) {
+                return Err(io_error("channel representation mismatch"));
+            }
             let input = if let Some(binding) = self.bindings.get(&session.session_id) {
                 let captured = binding
                     .capture(&sample.channel, sample.sequence, &sample.unit, raw, capture)
@@ -303,7 +307,7 @@ pub fn measurement_replay(yaml: &str, bytes: &[u8]) -> io::Result<Vec<u8>> {
     let mut receiver = Receiver::new(yaml, serde_json::from_slice(header)?)?;
     let mut output = Vec::new();
     for (i, line) in lines.enumerate() {
-        if i >= 16384 || line.len() > 4096 {
+        if i >= 4096 || line.len() > 4096 {
             return Err(io_error("measurement event limit"));
         }
         let row = receiver.step(serde_json::from_slice(line)?)?;
