@@ -1,6 +1,6 @@
-# 0005 — Complete a local scored replay
+# 0006 — Complete a local scored replay
 
-English / [한국어](0005-scored-evidence.ko.md)
+English / [한국어](0006-scored-evidence.ko.md)
 
 | Field | Value |
 | --- | --- |

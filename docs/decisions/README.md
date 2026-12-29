@@ -8,7 +8,7 @@ An architecture decision record (ADR) explains a choice that future maintainers 
 
 | ID | Decision | Status | Evidence |
 | --- | --- | --- | --- |
-| [0005](0005-scored-evidence.md) | Complete a local scored replay independently of rule health | Proposed | [Verification](../replay-verification.md) |
+| [0006](0006-scored-evidence.md) | Complete a local scored replay independently of rule health | Proposed | [Verification](../replay-verification.md) |
 | [0001](0001-workspace-groups.md) | Group packages by responsibility and preserve Cargo identities | Accepted, recorded retrospectively | [PR #72](https://github.com/brody-0125/velox/pull/72) |
 | [0003](0003-sampling.md) | Share sampling in metrics-ns | Proposed | [Compatibility test](../../crates/observability/velox-metrics-exporter/tests/sampling.rs) |
 

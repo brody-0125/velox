@@ -1,6 +1,6 @@
-# 0005 — 로컬 채점 재생의 완료 조건
+# 0006 — 로컬 채점 재생의 완료 조건
 
-[English](0005-scored-evidence.md) / 한국어
+[English](0006-scored-evidence.md) / 한국어
 
 Proposed · Runtime 유지관리자 · 2026-12-29 · SIG-02, RUN-05, PLT-01–02
 
