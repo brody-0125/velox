@@ -1,4 +1,5 @@
 """Host fault schedules against the real Rust example, no device or wall clock."""
+from itertools import product
 import json
 from pathlib import Path
 import subprocess
@@ -217,6 +218,23 @@ class MeasurementReplay(unittest.TestCase):
             self.execute(normal()+[deliver(4, 60*MS, result=bad)], bad=True)
         self.execute(normal()+[deliver(4, 60*MS, session=dict(A, generation=9))], bad=True)
         self.execute(normal(), manifest("wheel-reference"), bad=True)
+
+    def test_every_six_sample_recovery_trace(self):
+        # Match the independent model using the real Rust receiver. A withdrawal
+        # separates traces. Each batch stays below the 4,096 event ceiling.
+        kinds = ("reading", "disabled", "temporarily_unavailable")
+        traces = list(product(kinds, repeat=6))
+        self.assertEqual(len(traces), 729)
+        for start in range(0, len(traces), 243):
+            events, expected = [], []
+            for trace in traces[start:start+243]:
+                for i, kind in enumerate(("disabled", *trace)):
+                    seq = len(events) + 1
+                    events.append(deliver(seq, seq, raw=0, result=(
+                        None if kind == "reading" else dict(kind=kind))))
+                    eligible = i >= 3 and trace[i-3:i] == ("reading",)*3
+                    expected.append(0 if eligible else None)
+            self.assertEqual([view(row)["value"] for row in self.execute(events)], expected)
 
     def test_shared_embedded_vectors(self):
         def replay(name):
