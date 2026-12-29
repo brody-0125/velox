@@ -56,7 +56,7 @@ A missing, stale or inconsistent second reading never starts a request.
 The sender atomically marks the original complete batch `clock-expired`.
 The duplicate barrier stays in place. A crash or write failure during that
 transition can leave `delivery-unknown`. Inspect the actual journal before
-taking action. Upgrade [journal readers](../crates/velox-spool/examples/reconcile_http.rs)
+taking action. Upgrade [journal readers](../crates/delivery/velox-spool/examples/reconcile_http.rs)
 before enabling new writers. Older readers reject the new state.
 
 ## Verify a commit receipt

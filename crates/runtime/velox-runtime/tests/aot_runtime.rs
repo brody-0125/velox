@@ -21,7 +21,7 @@ fn signed_aot_runtime_process_verifies_and_observes() {
     fs::create_dir(&root).unwrap();
     fs::write(
         root.join("model.yaml"),
-        include_str!("../../../canonical_model/signals.yaml")
+        include_str!("../../../../canonical_model/signals.yaml")
             .replace("default_ttl_ms: 100", "default_ttl_ms: 10000"),
     )
     .unwrap();

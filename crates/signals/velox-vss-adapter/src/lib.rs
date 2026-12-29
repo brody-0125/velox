@@ -201,8 +201,8 @@ impl Adapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const C: &str = include_str!("../../../canonical_model/signals.yaml");
-    const O: &str = include_str!("../../../adapters/vss/canonical_to_vss.yaml");
+    const C: &str = include_str!("../../../../canonical_model/signals.yaml");
+    const O: &str = include_str!("../../../../adapters/vss/canonical_to_vss.yaml");
     fn frame(id: u32, value: f64, q: u8) -> TracedCanonicalFrame {
         TracedCanonicalFrame::new_root(1, 2, 1000, id, value, q, false).unwrap()
     }

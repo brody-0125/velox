@@ -7,8 +7,8 @@ edition.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 velox-canonical-validate = { path = "../velox-canonical-validate" }
-velox-shm-ipc = { path = "../velox-shm-ipc" }
-velox-os-adapters = { path = "../velox-os-adapters" }
+velox-shm-ipc = { path = "../../runtime/velox-shm-ipc" }
+velox-os-adapters = { path = "../../platform/velox-os-adapters" }
 
 [lints]
 workspace = true

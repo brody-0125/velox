@@ -45,7 +45,7 @@ Stale and invalid observations have a null value and a null rule score. Check `m
 
 ## Architecture
 
-The [replay supervisor](crates/velox-runtime/src/cli/sealed_replay.rs) validates the input, seals the frames in a Linux `memfd` and runs each observer in turn.
+The [replay supervisor](crates/runtime/velox-runtime/src/cli/sealed_replay.rs) validates the input, seals the frames in a Linux `memfd` and runs each observer in turn.
 
 ```mermaid
 flowchart TD

@@ -1,21 +1,25 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/velox-canonical-validate",
-    "crates/velox-contracts",
-    "crates/velox-egress-guard",
-    "crates/velox-bearer-arbiter",
-    "crates/velox-os-adapters",
-    "crates/velox-spool",
-    "crates/velox-bridge",
-    "crates/velox-metrics-ns",
-    "crates/velox-metrics-exporter",
-    "crates/velox-shm-ipc",
-    "crates/velox-wasm-host",
-    "crates/velox-ota-audit",
-    "crates/velox-vss-adapter",
-    "crates/velox-zenoh-sys",
-    "crates/velox-runtime",
+    "crates/signals/velox-canonical-validate",
+    "crates/signals/velox-contracts",
+    "crates/signals/velox-vss-adapter",
+
+    "crates/runtime/velox-runtime",
+    "crates/runtime/velox-shm-ipc",
+    "crates/runtime/velox-wasm-host",
+
+    "crates/observability/velox-metrics-ns",
+    "crates/observability/velox-metrics-exporter",
+
+    "crates/delivery/velox-bridge",
+    "crates/delivery/velox-spool",
+    "crates/delivery/velox-egress-guard",
+    "crates/delivery/velox-zenoh-sys",
+
+    "crates/platform/velox-os-adapters",
+    "crates/platform/velox-bearer-arbiter",
+    "crates/platform/velox-ota-audit",
 ]
 
 [workspace.package]

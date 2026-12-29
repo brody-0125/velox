@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-velox-metrics-ns = { path = "../velox-metrics-ns" }
+velox-metrics-ns = { path = "../../observability/velox-metrics-ns" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

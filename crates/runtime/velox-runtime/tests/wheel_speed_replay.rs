@@ -10,8 +10,8 @@ use std::{
 use velox_runtime::Catalog;
 use velox_shm_ipc::{PosixSpmrMapping, TracedCanonicalFrame};
 
-const MODEL: &str = include_str!("../../../canonical_model/signals.yaml");
-const REPLAY: &str = include_str!("../../../examples/replay-wheel-speeds.jsonl");
+const MODEL: &str = include_str!("../../../../canonical_model/signals.yaml");
+const REPLAY: &str = include_str!("../../../../examples/replay-wheel-speeds.jsonl");
 
 struct Rig {
     dir: PathBuf,
@@ -133,7 +133,7 @@ fn replay_rejects_null_and_missing_without_publishing_the_valid_prefix() {
 #[test]
 fn replay_age_and_range_limits_are_inclusive() {
     let c = Catalog::load(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../canonical_model/signals.yaml"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../canonical_model/signals.yaml"),
     )
     .unwrap();
     let ingest_ns = 50;

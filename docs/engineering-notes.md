@@ -2,7 +2,7 @@
 
 ## When zero is a valid reading
 
-I want a stopped vehicle and a missing speed reading to look different to every reader. The [speed registry](../canonical_model/signals.yaml) accepts zero. For an out-of-range value the [catalog](../crates/velox-runtime/src/lib.rs) stores a placeholder with invalid quality. The reader checks quality before exposing a number. An invalid value stays invalid even after the freshness deadline.
+I want a stopped vehicle and a missing speed reading to look different to every reader. The [speed registry](../canonical_model/signals.yaml) accepts zero. For an out-of-range value the [catalog](../crates/runtime/velox-runtime/src/lib.rs) stores a placeholder with invalid quality. The reader checks quality before exposing a number. An invalid value stays invalid even after the freshness deadline.
 
 Run the [example](../README.md#quick-start) and compare frames 3 and 4 in `sentinel.jsonl`. Both carry a null value, but the status explains whether the input failed validation or was already stale. The clock measures age since ingestion. It cannot tell us how long the sensor took to deliver the sample.
 

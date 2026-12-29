@@ -6,7 +6,7 @@ use std::process::Command;
 fn missing_required_ring_fails_without_reporting_ready() {
     let prefix = env!("CARGO_MANIFEST_DIR");
     let name = format!("/velox-lifecycle-missing-{}", std::process::id());
-    let canonical = format!("{prefix}/../../canonical_model/signals.yaml");
+    let canonical = format!("{prefix}/../../../canonical_model/signals.yaml");
     let output = Command::new(env!("CARGO_BIN_EXE_velox_runtime"))
         .args(["diag", &name, &canonical, "1", "50", "/tmp", "/tmp"])
         .output()

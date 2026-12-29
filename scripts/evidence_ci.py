@@ -28,9 +28,9 @@ MODE_STAGES = {
 CATALOG = {
     "synthetic_canary": [FIXTURE, "scripts/evaluate_canary_gate.py"],
     "lockfile_inventory": ["Cargo.lock", "scripts/cargo-lock-inventory.py"],
-    "ring_hot_path": ["crates/velox-shm-ipc/benches/ring_hot_path.rs", "scripts/run_benchmarks.sh"],
+    "ring_hot_path": ["crates/runtime/velox-shm-ipc/benches/ring_hot_path.rs", "scripts/run_benchmarks.sh"],
     "dictionary_benchmark": [
-        "crates/velox-bridge/examples/train_local_dictionary.rs", "scripts/run_benchmarks.sh",
+        "crates/delivery/velox-bridge/examples/train_local_dictionary.rs", "scripts/run_benchmarks.sh",
     ],
     "hil": ["release/examples/hil-report-template.json"],
 }
