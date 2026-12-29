@@ -12,6 +12,7 @@ use velox_shm_ipc::TracedCanonicalFrame;
 use velox_wasm_host::{ModuleHealth, PooledWasmHost};
 
 mod measurement;
+pub use measurement::replay::measurement_replay;
 mod provider;
 pub mod subscription;
 

@@ -1,4 +1,5 @@
 //! Private fixture contracts. A missing number is never synthesized.
+pub(crate) mod replay;
 mod stream;
 mod session;
 use crate::{io_error, provider::scaled};
