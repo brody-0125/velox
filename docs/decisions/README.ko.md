@@ -7,6 +7,7 @@
 | 기록 | 상태 |
 | --- | --- |
 | [0001 패키지 배치](0001-workspace-groups.ko.md) | Accepted, 병합 후 작성 |
+| [0003 표본 선택 책임](0003-sampling.ko.md) | Proposed |
 
 ## 언제 작성하는가
 
