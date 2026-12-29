@@ -1,4 +1,5 @@
-use velox_metrics_ns::OtelTraceContext;
+//! Deterministic trace selection shared by replay and export.
+use crate::OtelTraceContext;
 #[derive(Debug, Clone, Copy)]
 pub struct SpanSampleInput {
     pub ctx: OtelTraceContext,

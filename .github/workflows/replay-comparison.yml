@@ -1,0 +1,26 @@
+name: Paired replay comparison
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: replay-comparison-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    if: contains(github.event.pull_request.body, '[compare-replay]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compare the base and merge candidate
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          RUSTUP_TOOLCHAIN: '1.100.1'
+        run: |
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          python3 scripts/compare_replay.py "$RUNNER_TEMP/base" .
