@@ -1,5 +1,7 @@
 # Release evidence role template
 
+English / [한국어](approval-roles.ko.md)
+
 These roles define responsibilities only. Assign actual authorized people and organizational responsibilities before any real release evaluation.
 
 | Role | Responsibility |
@@ -9,4 +11,4 @@ These roles define responsibilities only. Assign actual authorized people and or
 | Independent reviewer | Review scope, acceptance criteria, traceability and exceptions. |
 | Release authority | Decide whether the reviewed evidence supports advancing the release gate. |
 
-The offline laboratory does not assign these roles or approve an installation. The evidence inventory and synthetic canary report remain artifacts for review.
+The offline replay does not assign these roles or approve an installation. The evidence inventory and synthetic canary report remain artifacts for review.

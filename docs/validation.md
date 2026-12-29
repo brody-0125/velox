@@ -1,8 +1,10 @@
 # Verification and benchmark results
 
+English / [한국어](validation.ko.md)
+
 ## Test scope
 
-All results in this guide concern the local synthetic laboratory. They do not establish ARM64, hardware-in-the-loop (HIL), or vehicle results. The tables identify the tested revision and verification scope; consult the [local lab CI guide](ci-verification.md) for the workflow configuration.
+These results cover synthetic workloads on development and CI hosts. They do not establish ARM64, hardware-in-the-loop (HIL), or vehicle results. The tables identify the tested revision and verification scope; consult the [runtime CI guide](ci-verification.md) for the workflow configuration.
 
 ### Verified CI snapshot
 
@@ -34,7 +36,7 @@ The [PR #56 verification run](https://github.com/brody-0125/velox/actions/runs/5
 | Synthetic golden comparison and offline replay | Passed |
 | Rust formatting and workspace Clippy | Passed |
 
-The separately executed [generated-reader experiment](observation-idl-review.md#generated-readers-across-languages) compares nine terminal reader combinations and 27 typed relay combinations; it is not part of this ordinary CI run. The [requirements trace](requirement-traceability.md) and [acceptance review](lab-acceptance-review.md) distinguish local implementation evidence from external evidence and unverified criteria. No Full Evidence performance comparison or target qualification is established by this snapshot.
+The separately executed [generated-reader experiment](observation-idl-review.md#generated-readers-across-languages) compares nine terminal reader combinations and 27 typed relay combinations; it is not part of this ordinary CI run. The [requirements trace](requirement-traceability.md) and [acceptance review](runtime-acceptance-review.md) distinguish local implementation evidence from external evidence and unverified criteria. No Full Evidence performance comparison or target qualification is established by this snapshot.
 
 ### Initial local verification baseline
 
@@ -82,7 +84,7 @@ The source profile enables unicast peer transport, disables automatic reconnect,
 Generate a local test fixture with the compiler feature, then test the separate AOT-only binary:
 
 ```bash
-cargo run --locked --offline -p velox-runtime --example build_lab_aot -- ./aot-test-fixture
+cargo run --locked --offline -p velox-runtime --example build_replay_aot -- ./aot-test-fixture
 VELOX_RUNTIME_AOT_FIXTURE="$PWD/aot-test-fixture" \
   cargo test --locked --offline -p velox-runtime --no-default-features --features aot --test aot_runtime -- --ignored
 cargo tree --locked --offline -p velox-runtime --no-default-features --features aot -e normal
@@ -123,7 +125,7 @@ A 32,768-byte dictionary was trained on 1,024 deterministic synthetic batches an
 | 2 | 103,256 | 82,207 | 6.975 | 9.183 |
 | 3 | 103,327 | 81,909 | 8.802 | 10.896 |
 
-The experiment excludes model distribution, transport headers, training amortization and real telemetry. At level 1, the dictionary reduced compressed bytes by approximately 20.2% for this synthetic workload. Levels 2 and 3 took more compression CPU time in the observed run. Repeated measures on the intended target are needed before choosing a production level.
+The experiment excludes model distribution, transport headers, training amortization and real telemetry. At level 1, the dictionary reduced compressed bytes by approximately 20.2% for this synthetic workload. At levels 2 and 3, compression with the dictionary took longer in this run. Repeated measures on the intended target are needed before choosing a production level.
 
 Reproduce the training and raw metrics:
 
@@ -133,7 +135,7 @@ scripts/train_zstd_dict.sh ./dictionary-output
 
 ## What remains unverified
 
-No physical vehicle, ARM64 target, safety MCU, hardware security module, actual radio network, production camera, Docker runtime or Ankaios cluster was available for this verification. No HIL completion or safety qualification is claimed. The evidence workflow must not create synthetic PASS records under a real HIL label.
+The initial local verification had no Docker runtime. Hosted CI now exercises the offline image and Collector recovery. Neither environment establishes behavior on a physical vehicle, ARM64 target, safety MCU, hardware security module, actual radio network, production camera or Ankaios cluster. No HIL completion or safety qualification is claimed. The evidence workflow must not create synthetic PASS records under a real HIL label.
 
 External hardware evidence can be inventoried with the [unexecuted HIL template](../release/examples/hil-report-template.md). The inventory's exit gate stays HOLD even when files are present; independent evidence review remains necessary.
 
@@ -146,7 +148,7 @@ External hardware evidence can be inventoried with the [unexecuted HIL template]
 
 ## Offline source restoration
 
-The vendor script copies the locked dependency sources into a new directory, switches to an empty Cargo home and a separate target directory, and runs the workspace with network-disabled Cargo resolution.
+The vendor script copies the locked dependency sources into a new directory. It uses an empty Cargo home and a separate target directory to run the workspace with Cargo networking disabled.
 
 ```bash
 scripts/verify-offline-vendor.sh ./offline-vendor
@@ -155,3 +157,11 @@ scripts/verify-offline-vendor.sh ./offline-vendor
 The initial local verification baseline recorded above includes a clean offline restoration with 78 passing workspace tests. The script records a source-file checksum inventory and checks that Cargo.lock remains unchanged. To create an optional local source archive, pass `--archive` after the new output directory. The generated Cargo source-replacement configuration refers to its build location; if the directory moves, adjust that path and verify again.
 
 The [golden-vector test](../tests/diff/run_phase3_diff.py) compares actual Rust outputs against 20 independently declared synthetic expectations. It does not claim equivalence to an unavailable historical Python implementation.
+
+## Compare replay revisions
+
+On Linux, run `python3 scripts/compare_replay.py BASE_CHECKOUT CANDIDATE_CHECKOUT` with two trusted checkouts. Include `[compare-replay]` in a PR body to run the comparison on the next PR build. This opt-in job compares the base with the merge candidate.
+
+Both release builds replay 128 frames on one runner. The timing fixture extends 100 ms TTLs to 60 seconds to isolate scheduling noise. Ordinary tests retain the real boundary. The script checks frame order, values, scores, states and counters, ignoring boot timestamps, ages and histogram buckets. It alternates execution order, discards two warm-up pairs and reports 20 pairs including startup, Wasm compilation and local writes. Inspect median and nearest-rank p95 in milliseconds and the median paired percentage change. Runner noise and filesystem behavior limit how far these observations generalize.
+
+For a stacked change, also include `[compare-design-baseline]` to repeat the comparison against the pinned [design snapshot](design/README.md). Locally, pass its checkout as the third argument. The second comparison reuses the exact candidate binaries and collects fresh samples.

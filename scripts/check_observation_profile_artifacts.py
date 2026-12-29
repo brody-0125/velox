@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify independently normalized, committed lab inventory and drift controls."""
+"""Verify independently normalized, committed runtime inventory and drift controls."""
 
 import argparse
 import copy

@@ -1,5 +1,7 @@
 # IDL selection for offline observation providers
 
+English / [한국어](observation-idl-review.ko.md)
+
 Prefer a small, versioned logical contract for observations and separate
 catalog metadata. Protocol Buffers is the first candidate to validate for
 generated interfaces. Avro is a candidate for schema-resolved data
@@ -14,13 +16,13 @@ confused with a physical device mapping.
 
 ## Selection criteria
 
-| Candidate | Compatibility and expression | Management and cost | Fit for this lab |
+| Candidate | Compatibility and expression | Management and cost | Fit for this runtime |
 | --- | --- | --- | --- |
 | Protobuf | Explicit presence, signed/unsigned integers, enums, unions and service definitions. Field numbers distinguish wire identity from source names. | Compact text, versioned compiler/plugins and independent language bindings; [Buf][buf] separates generated-source and wire/JSON checks. | First candidate for portable logical interfaces; validate Rust and other actual consumer runtimes before adoption. |
 | Avro IDL / schema | Writer and reader schema resolution; named records, unions, defaults and aliases. Native long is signed. | Schema evolution is explicit; obtain the writer schema and test each reader combination. IDL compiles to data schema; protocol support depends on the ecosystem. | Candidate for archived or streamed data records where the writer schema is retained. |
 | OMG IDL / DDS-XTypes | Rich types and data-centric compatibility profiles; DDS-XTypes assigns extensibility and representation rules separately from IDL syntax. | Choose a concrete DDS implementation, code generator and support profile; test assignability and representation per target. | Consider if the target already requires DDS. No DDS runtime test here. |
 | Franca / CommonAPI | Logical interfaces/types, methods and broadcasts, separate deployment/binding; evolution depends on the selected generator and binding. | Additional compiler, generator and middleware version matrices; check optionality and interoperability rather than relying on a single tool's accepted syntax. | Consider where an existing CommonAPI interface needs adaptation. No compiler/runtime test here. |
-| AUTOSAR ARXML | Model-based service/type definitions and a VSS representation/import relationship. | Requires version-aligned AUTOSAR tooling and explicit model compatibility review; more artifacts than a minimal lab interface needs. | Use at an authorized AUTOSAR integration boundary, not as the default lab schema. No import test here. |
+| AUTOSAR ARXML | Model-based service/type definitions and a VSS representation/import relationship. | Requires version-aligned AUTOSAR tooling and explicit model compatibility review; more artifacts than a minimal runtime interface needs. | Use at an authorized AUTOSAR integration boundary, not as the default replay schema. No import test here. |
 | FlatBuffers | Tables support controlled evolution, with a separate schema conformity check. | Compact schema and generated code; enforce field-ID/order/default rules and test readers. | Consider when a measured access or allocation bottleneck justifies another format. No implementation benchmark here. |
 
 The table is a qualitative assessment based on the linked specifications.
@@ -132,7 +134,7 @@ they have not been rerun using Rust or Java.
 
 ## Recommendation and management gates
 
-Adopt no new production IDL yet. Keep the VSS semantics and typed lab
+Adopt no new production IDL yet. Keep the VSS semantics and typed replay
 fixtures as independent artifacts. Protobuf is the preferred first
 candidate because it combines service/type definitions, explicit
 presence, native unsigned counters and mature schema checks. Use Avro only

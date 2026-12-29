@@ -1,5 +1,7 @@
 # Verify local audit segments
 
+English / [한국어](local-audit-segments.ko.md)
+
 Use the local audit utility to seal synthetic events and verify them against an
 expected head digest saved separately. It does not read the runtime security
 spool automatically or authorize deployment. Do not feed it production logs.

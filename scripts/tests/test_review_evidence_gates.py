@@ -25,7 +25,7 @@ class ReviewGateTests(unittest.TestCase):
             "scope": "synthetic_offline_review", "generation_id": self.generation,
             "waivable_gates": [],
             "reviews": [
-                {"gate": gate, "author": "lab-author", "reviewer": "lab-reviewer",
+                {"gate": gate, "author": "example-author", "reviewer": "example-reviewer",
                  "reviewed_on": "2026-12-20", "outcome": "pass"}
                 for gate in GATES
             ],
@@ -87,26 +87,26 @@ class ReviewGateTests(unittest.TestCase):
         self.document["reviews"][0]["outcome"] = "blocked"
         self.document["waivable_gates"] = ["G1"]
         self.document["exceptions"] = [
-            {"gate": "G1", "owner": "lab-owner", "expires_on": "2026-12-25", "reason": "example"}
+            {"gate": "G1", "owner": "example-owner", "expires_on": "2026-12-25", "reason": "example"}
         ]
         self.assertEqual(self.review(1)["gates"]["G1"]["reason"], "missing_or_unknown_evidence")
 
     def test_exception_expiry_owner_and_nonwaivable_conditions(self):
         self.document["reviews"][0]["outcome"] = "blocked"
         self.document["exceptions"] = [
-            {"gate": "G1", "owner": "lab-owner", "expires_on": "2026-12-23", "reason": "example"}
+            {"gate": "G1", "owner": "example-owner", "expires_on": "2026-12-23", "reason": "example"}
         ]
         self.assertEqual(self.review(1)["gates"]["G1"]["reason"], "nonwaivable_gate")
         self.document["waivable_gates"] = ["G1"]
         self.assertEqual(self.review()["gates"]["G1"]["state"], "EXCEPTION_RECORDED")
         self.assertEqual(self.review(1, as_of="2026-12-23")["gates"]["G1"]["reason"],
                          "expired_exception")
-        self.document["exceptions"][0]["owner"] = "LAB-REVIEWER"
+        self.document["exceptions"][0]["owner"] = "EXAMPLE-REVIEWER"
         self.assertEqual(self.review(1)["gates"]["G1"]["reason"],
                          "reviewer_matches_exception_owner")
 
     def test_same_declared_reviewer_and_future_review_hold(self):
-        self.document["reviews"][0]["reviewer"] = "LAB-AUTHOR"
+        self.document["reviews"][0]["reviewer"] = "EXAMPLE-AUTHOR"
         self.document["reviews"][1]["reviewed_on"] = "2026-12-23"
         report = self.review(1)
         self.assertEqual(report["gates"]["G1"]["reason"], "reviewer_matches_author")

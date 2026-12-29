@@ -1,5 +1,7 @@
 # Blueprint evidence and CI
 
+English / [한국어](vehicle-blueprint-evidence.ko.md)
+
 The blueprint evidence command validates a synthetic configuration, generates
 an offline diagram and accessible HTML view, and writes a versioned receipt.
 It compares revisions only when an explicit baseline is supplied. It does
@@ -7,7 +9,7 @@ not establish that a real vehicle implements any declared observation.
 
 ## Reproduce
 
-From an exact repository checkout:
+Run the following command from a clean checkout at the revision you want to record.
 
 ```sh
 python3 scripts/collect_blueprint_evidence.py blueprints/examples/reference-v2.json \
@@ -48,5 +50,4 @@ performance comparison. Performance and security evidence remain separate.
 The blueprint job requires an exact checkout and uploads its output only
 after successful collection.
 
-No additional runtime dependencies, vehicle connectivity or release changes
-are introduced.
+The receipt covers catalog artifacts only.

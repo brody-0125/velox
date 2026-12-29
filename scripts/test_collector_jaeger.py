@@ -23,7 +23,7 @@ RUN = ["python", "-I", "/tests/test_collector_jaeger.py", "--fixture"]
 
 
 def submit(offset):
-    import lab_retention as store
+    import retention_store as store
     import otel_recovery_fixture as queue
     tls = ssl.create_default_context(cafile=queue.IN / "ca.pem")
     tls.load_cert_chain(queue.IN / "client.pem", queue.IN / "client.key")
@@ -41,15 +41,15 @@ def submit(offset):
 
 
 def fixture(action, first=0, second=0):
-    import lab_retention as store
+    import retention_store as store
     import otel_recovery_fixture as queue
-    from time_retention_lab import wait_for
+    from time_retention_replay import wait_for
     os.umask(0o077)
     store.require({name for _, name in socket.if_nameindex()} == {"lo"}, "network isolation")
     if action == "start":
         queue.provision()
         for f in ("listener.key", "listener.pem", "ca.pem"):
-            shutil.copyfile(queue.OUT / f, Path("/listener/lab") / f)
+            shutil.copyfile(queue.OUT / f, Path("/listener/replay") / f)
         (queue.ROOT / "ready").touch()
         signal.pause()
         return
@@ -123,9 +123,11 @@ def check_window(rows, hold, ttl):
             "missed comparison after confirmed drain")
 
 
-def exercise(hold, ttl):
+def exercise(hold, ttl, pull=False):
     require(60 <= hold <= ttl // 3 and ttl <= 64800, "require 60 s <= hold <= TTL/3 and TTL <= 18 h")
     for image in (PYTHON, OTEL, jaeger.JAEGER):
+        if pull:
+            docker("pull", "--platform=linux/amd64", image)
         docker("image", "inspect", "--format", "{{.Id}}", image)
     name = "velox-window-" + secrets.token_hex(8)
     opts = ["--pull=never", "--platform=linux/amd64", "--read-only", "--cap-drop=ALL",
@@ -133,7 +135,7 @@ def exercise(hold, ttl):
             "--label", f"velox-test={name}"]
     volumes, containers, files, checks = {}, [], [], []
     for file in ("test_collector_jaeger.py", "test_jaeger_retention.py", "test_otel_recovery.py",
-                 "otel_recovery_fixture.py", "lab_retention.py", "time_retention_lab.py"):
+                 "otel_recovery_fixture.py", "retention_store.py", "time_retention_replay.py"):
         files.extend(["--mount", f"type=bind,src={HERE / file},dst=/tests/{file},readonly"])
 
     def mount(key, target=None, ro=False):
@@ -154,13 +156,13 @@ def exercise(hold, ttl):
 
     def receiver():
         return start(network, *mount("badger"), *mount("listener", ro=True), "--env=SPAN_STORAGE_TYPE=badger",
-                     jaeger.JAEGER, "--badger.ephemeral=false", "--badger.directory-key=/badger/lab/key",
-                     "--badger.directory-value=/badger/lab/data", f"--badger.span-store-ttl={ttl}s",
+                     jaeger.JAEGER, "--badger.ephemeral=false", "--badger.directory-key=/badger/replay/key",
+                     "--badger.directory-value=/badger/replay/data", f"--badger.span-store-ttl={ttl}s",
                      "--query.http-server.host-port=127.0.0.1:16686", "--collector.otlp.enabled=true",
                      "--collector.otlp.http.host-port=127.0.0.1:14318", "--collector.otlp.http.tls.enabled",
-                     "--collector.otlp.http.tls.cert=/listener/lab/listener.pem",
-                     "--collector.otlp.http.tls.key=/listener/lab/listener.key",
-                     "--collector.otlp.http.tls.client-ca=/listener/lab/ca.pem")
+                     "--collector.otlp.http.tls.cert=/listener/replay/listener.pem",
+                     "--collector.otlp.http.tls.key=/listener/replay/listener.key",
+                     "--collector.otlp.http.tls.client-ca=/listener/replay/ca.pem")
 
     def transfer(*args):
         return json.loads(docker("run", "--rm", *opts, "--network=none", "--user=10001:10001",
@@ -196,7 +198,7 @@ def exercise(hold, ttl):
             mounts.extend(mount(key))
         docker("run", "--rm", *opts, "--network=none", "--cap-add=CHOWN", *mounts, PYTHON,
                "python", "-I", "-c", "import os,sys\nfor p in sys.argv[1:]:\n"
-               " os.mkdir(p,0o700)\n os.chown(p,10001,10001)", *("/"+k+"/lab" for k in volumes))
+               " os.mkdir(p,0o700)\n os.chown(p,10001,10001)", *("/"+k+"/replay" for k in volumes))
         host = start("none", *mount("backend"), *mount("collector"), *mount("listener"), *files, PYTHON, *RUN, "start")
         network = "container:" + host
         docker("exec", host, *RUN, "ready")
@@ -250,7 +252,8 @@ if __name__ == "__main__":
         fixture(sys.argv[2], *map(int, sys.argv[3:]))
     else:
         parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--pull", action="store_true")
         parser.add_argument("--hold-seconds", type=int, default=60)
         parser.add_argument("--ttl-seconds", type=int, default=180)
         args = parser.parse_args()
-        print(json.dumps(exercise(args.hold_seconds, args.ttl_seconds), sort_keys=True))
+        print(json.dumps(exercise(args.hold_seconds, args.ttl_seconds, args.pull), sort_keys=True))

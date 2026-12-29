@@ -1,4 +1,6 @@
-# Verify time and retained traces in the local lab
+# Verify time and retained traces in the local runtime
+
+English / [한국어](time-retention.ko.md)
 
 Use this procedure to check when a synthetic trace may leave a process and
 which batches survived a collector restart. Keep the release decision on
@@ -17,7 +19,7 @@ The host adapter uses a protected Unix socket and local
 [chrony reports](https://chrony-project.org/doc/4.8/chronyc.html). Network
 Time Security (NTS) authenticates time exchanges. Accuracy still depends on
 the sources, the path and the host. The following limits define the Linux
-lab policy.
+test policy.
 
 | Check | Required evidence |
 | --- | --- |
@@ -70,7 +72,7 @@ A missing, stale or inconsistent second reading never starts a request.
 The sender atomically marks the original complete batch `clock-expired`.
 The duplicate barrier stays in place. A crash or write failure during that
 transition can leave `delivery-unknown`. Inspect the actual journal before
-taking action. Upgrade [journal readers](../crates/velox-spool/examples/reconcile_http.rs)
+taking action. Upgrade [journal readers](../crates/delivery/velox-spool/examples/reconcile_http.rs)
 before enabling new writers. Older readers reject the new state.
 
 ## Verify a commit receipt
@@ -80,7 +82,7 @@ endpoint. The request carries `X-Velox-Receipt: commit-v1` and the existing
 `Idempotency-Key`. Ordinary endpoints retain the [standard receipt
 policy](guarded-egress.md#eg-05-interpreting-the-response).
 
-The [reference receiver](../scripts/time_retention_lab.py) accepts only
+The [reference receiver](../scripts/time_retention_replay.py) accepts only
 the pinned client certificate and the canonical two-span `retention_probe`
 fixture. It reconstructs the ordered delivery ID from the checked envelopes
 and rejects different bytes or a different client for a stored ID. Use a
@@ -92,7 +94,7 @@ and [`synchronous=EXTRA`](https://www.sqlite.org/pragma.html#pragma_synchronous)
 It commits the body, ID, client certificate digest, sequence and chain
 digest together before responding. Each chain entry covers the preceding
 digest, client digest and receipt fields apart from the new chain digest.
-The [storage module](../scripts/lab_retention.py) contains the exact encoding.
+The [storage module](../scripts/retention_store.py) contains the exact encoding.
 
 The sender requires a single HTTP 200 JSON response with exactly one
 `veloxCommit` object. Keys use sorted compact JSON. The object carries
@@ -111,7 +113,7 @@ body, 16,384 batches, 32 MiB of request bodies and 64 MiB for the database.
 Budget additional space for journals and snapshots. Whichever limit is
 reached first stops new writes. The separate sender limit remains 4,096
 HTTP entries per class. Monitor both limits and archive before either fills.
-The lab never deletes rows based on a timestamp.
+The runtime never deletes rows based on a timestamp.
 
 1. Stop writers. Save the sender inventory with `reconcile_http` in a closed
    regular file with one link, up to 8 MiB. The verifier rejects streams,
@@ -141,13 +143,13 @@ Use an isolated Linux amd64 machine with root privileges, a native Linux
 filesystem, the repository's locked Rust dependencies, Python 3.11 or later,
 SQLite 3.37 or later, OpenSSL 3, iproute2, util-linux, strace and NTS-enabled
 chrony. The tested chrony version is 4.8 with the `_chrony` service account.
-Use new output directories. The example directories under `lab-output-*`
+Use new output directories. The example directories under `replay-output-*`
 are excluded from Git and the Docker build context. Keep any other output
 outside both. Run from a trusted checkout.
 
 ```bash
 cargo fetch --locked
-scripts/test-time-retention.sh ./lab-output-faults
+scripts/test-time-retention.sh ./replay-output-faults
 ```
 
 The wrapper creates private network, mount and PID namespaces. It mounts
@@ -175,9 +177,9 @@ the digest from the test report. Use an independently preserved digest for
 a real review.
 
 ```bash
-run=./lab-output-faults
+run=./replay-output-faults
 pin=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["faults"]["restored"]["snapshot_sha256"])' "$run/report.json")
-python3 scripts/lab_retention.py "$run/late" --sha256 "$pin" --journal "$run/late.json"
+python3 scripts/retention_store.py "$run/late" --sha256 "$pin" --journal "$run/late.json"
 ```
 
 Exit 0 means a consistent inventory with no unknown attempts. Exit 1 signals
@@ -187,10 +189,10 @@ attempts even if the receiver contains their bytes. None authorizes deployment.
 ### Pause one contributing server
 
 ```bash
-scripts/test-time-retention.sh ./lab-output-pair --pause-sources
+scripts/test-time-retention.sh ./replay-output-pair --pause-sources
 ```
 
-The [two-server test](../scripts/clock_sources_lab.py) uses a separate
+The [two-server test](../scripts/clock_sources_probe.py) uses a separate
 chrony process and certificate authority for each server. The private
 client requires two selectable sources. Both servers still use the same
 host clock. See the [chrony configuration reference](https://chrony-project.org/doc/4.8/chrony.conf.html)
@@ -211,11 +213,11 @@ one initial receipt, one after each recovery and no unresolved deliveries.
 Use distinct output directories for the two recovery policies.
 
 ```bash
-scripts/test-time-retention.sh ./lab-output-wait --recover-sources wait
-scripts/test-time-retention.sh ./lab-output-restart --recover-sources restart
+scripts/test-time-retention.sh ./replay-output-wait --recover-sources wait
+scripts/test-time-retention.sh ./replay-output-restart --recover-sources restart
 ```
 
-Each [recovery run](../scripts/clock_recovery_lab.py) pauses both private
+Each [recovery run](../scripts/clock_recovery_probe.py) pauses both private
 servers for six minutes. One resumes for a minute before the other.
 The test samples on both sides of 300 seconds and requires all 27 probes
 to stay local. A source can lose selection well before the age limit.
@@ -242,8 +244,8 @@ run each setting in a fresh namespace. The wrapper sets up the queueing
 discipline on the private loopback interface before it drops privileges.
 
 ```bash
-scripts/test-time-retention.sh ./lab-output-low --delay-ms 5
-scripts/test-time-retention.sh ./lab-output-high --delay-ms 75
+scripts/test-time-retention.sh ./replay-output-low --delay-ms 5
+scripts/test-time-retention.sh ./replay-output-high --delay-ms 75
 ```
 
 Each case records 60 samples, starting with an authenticated recent poll.
@@ -263,10 +265,10 @@ netem. The setup process creates the namespaces under the private `/run`.
 Neither endpoint can administer the network or change the clock.
 
 ```bash
-scripts/test-time-retention.sh ./lab-output-request-low --delay-ms 5 request
-scripts/test-time-retention.sh ./lab-output-request-high --delay-ms 75 request
-scripts/test-time-retention.sh ./lab-output-reply-low --delay-ms 5 reply
-scripts/test-time-retention.sh ./lab-output-reply-high --delay-ms 75 reply
+scripts/test-time-retention.sh ./replay-output-request-low --delay-ms 5 request
+scripts/test-time-retention.sh ./replay-output-request-high --delay-ms 75 request
+scripts/test-time-retention.sh ./replay-output-reply-low --delay-ms 5 reply
+scripts/test-time-retention.sh ./replay-output-reply-high --delay-ms 75 reply
 ```
 
 Only the chosen direction of UDP time traffic crosses the delayed queue.
@@ -281,9 +283,9 @@ The endpoints still share a host clock.
 ## Separate elapsed time from event timestamps
 
 ```bash
-scripts/test-time-retention.sh ./lab-output-soak --soak-seconds 72000
-scripts/test-time-retention.sh ./lab-output-single --soak-single-seconds 72000
-python3 -I scripts/retention_calendar.py ./lab-output-calendar
+scripts/test-time-retention.sh ./replay-output-soak --soak-seconds 72000
+scripts/test-time-retention.sh ./replay-output-single --soak-single-seconds 72000
+python3 -I scripts/retention_calendar.py ./replay-output-calendar
 ```
 
 The first two commands each observe 20 hours of monotonic time. The first
@@ -308,10 +310,10 @@ Treat an incomplete run separately. Never retry the same staged delivery.
 
 Stop the writers before capturing a digest. On the trusted lab machine
 run the following command for each completed test. Use `single` with
-`lab-output-single` and `recheck` with `lab-output-soak`.
+`replay-output-single` and `recheck` with `replay-output-soak`.
 
 ```bash
-python3 -I scripts/verify_retention_history.py ./lab-output-soak \
+python3 -I scripts/verify_retention_history.py ./replay-output-soak \
     --seconds 72000 --policy recheck --capture
 ```
 
@@ -321,7 +323,7 @@ use the saved digest in `HISTORY_PIN`. Preserve directory and file modes
 when copying the closed files to a private Linux filesystem.
 
 ```bash
-python3 -I scripts/verify_retention_history.py ./lab-output-soak \
+python3 -I scripts/verify_retention_history.py ./replay-output-soak \
     --seconds 72000 --policy recheck --sha256 "$HISTORY_PIN"
 ```
 
@@ -368,7 +370,7 @@ python3 -I scripts/test_otel_recovery.py --pull
 python3 -I scripts/test_otel_recovery.py --hold-seconds 64800
 ```
 
-The [test configuration](../deploy/otel/retention-lab.yaml) uses Collector
+The [test configuration](../deploy/otel/retention-replay.yaml) uses Collector
 Contrib 0.132.0, mTLS on both hops and a 128-request
 [persistent sending queue](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.132.0/exporter/exporterhelper/README.md#persistent-queue)
 with [file synchronization](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.132.0/extension/storage/filestorage/README.md).
@@ -429,14 +431,13 @@ retention in backups and legal hold enforcement require separate evidence.
 
 Use [the combined test](../scripts/test_collector_jaeger.py) to distinguish
 elapsed time in the Collector queue from time in query storage. Use the same
-three pinned Linux amd64 images as the preceding tests. Run their short
-`--pull` examples first if the images are absent. The combined test runs
-without pulling images. It publishes no ports and uses separate mTLS
+three pinned Linux amd64 images as the preceding tests. Add `--pull` to fetch missing
+images before the isolated test. The default uses local images. It publishes no ports and uses separate mTLS
 credentials at Collector ingress and Jaeger ingress. Only the isolated
 fixture queries the loopback HTTP API. All time fields are synthetic.
 
 ```bash
-python3 -I scripts/test_collector_jaeger.py
+python3 -I scripts/test_collector_jaeger.py --pull
 python3 -I scripts/test_collector_jaeger.py --hold-seconds 14400 --ttl-seconds 43200
 ```
 

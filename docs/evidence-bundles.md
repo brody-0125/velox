@@ -1,5 +1,7 @@
 # Package and verify local evidence
 
+English / [한국어](evidence-bundles.ko.md)
+
 Use a version 2 evidence bundle to link offline artifacts to checks, requirements,
 and review gates. A successful integrity check leaves the bundle at `HOLD`.
 Reviewers must assess the underlying evidence separately.

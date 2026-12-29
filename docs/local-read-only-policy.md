@@ -1,7 +1,9 @@
 # Offline read-only policy manifests
 
+English / [한국어](local-read-only-policy.ko.md)
+
 `velox_ota_audit::local_policy` verifies and records signed policy metadata for a
-local lab. It does not install software, operate a vehicle, load a production
+local runtime. It does not install software, operate a vehicle, load a production
 trust store, or change the runtime. The only policy value is the audit-view
 label, `summary` or `detailed`; the library never acts on that label.
 
@@ -13,7 +15,7 @@ label, `summary` or `detailed`; the library never acts on that label.
 2. Sign the typed manifest bytes returned by `local_policy::signed_bytes`.
    The Ed25519 signing domain is `velox:offline-read-only-policy:v1` followed by
    a zero byte. The schema binds the scope, audience, key ID, revision, validity
-   period, and audit-view label. This representation is versioned for the lab;
+   period, and audit-view label. This representation is versioned for the runtime;
    it is not a general-purpose canonical JSON format.
 3. Pass `Store::apply` the manifest, signature, independently supplied
    `TrustKey`, and a trusted UTC interval. Both ends of that closed interval must

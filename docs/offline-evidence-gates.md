@@ -1,5 +1,7 @@
 # Inspect synthetic G1–G7 review records
 
+English / [한국어](offline-evidence-gates.ko.md)
+
 The offline reviewer checks that a pinned [version 2 evidence bundle](evidence-bundles.md)
 has a corresponding set of declared synthetic review records. It does not change
 the bundle, authenticate reviewers, or authorize a deployment. G1–G7 are local
@@ -30,7 +32,7 @@ review, so the result is HOLD if the other gates lack review records.
   "waivable_gates": [],
   "reviews": [
     {
-      "gate": "G1", "author": "lab-author", "reviewer": "lab-reviewer",
+      "gate": "G1", "author": "example-author", "reviewer": "example-reviewer",
       "reviewed_on": "2026-12-20", "outcome": "pass"
     }
   ],

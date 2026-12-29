@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux synthetic lab. No host mounts, routes, clock settings or services are changed.
+# Linux synthetic replay. No host mounts, routes, clock settings or services are changed.
 set -euo pipefail
 case "$#:${2:-}" in
     1:|2:--pause-sources|3:--soak-seconds|3:--soak-single-seconds|3:--delay-ms) ;;
@@ -35,20 +35,20 @@ exec unshare --net --mount --pid --fork --kill-child=KILL --mount-proc --propaga
     test -z "$(ip route show default)"
     if [[ ${3:-} == --delay-ms && -n ${5:-} ]]; then
         exec setpriv --bounding-set=-sys_time \
-            python3 -I scripts/clock_path_lab.py "$1" "$2" "$4" "$5"
+            python3 -I scripts/clock_path_probe.py "$1" "$2" "$4" "$5"
     fi
     for n in 1 2 3 4; do ip address add "192.0.2.$n/32" dev lo; done
     if [[ ${3:-} == --delay-ms ]]; then
         tc qdisc add dev lo root netem delay "${4}ms"
         exec setpriv --bounding-set=-sys_time,-sys_admin,-net_admin \
-            python3 -I scripts/clock_delay_lab.py "$1" "$2" "$4"
+            python3 -I scripts/clock_delay_probe.py "$1" "$2" "$4"
     elif [[ ${3:-} == --pause-sources ]]; then
         exec setpriv --bounding-set=-sys_time,-sys_admin,-net_admin \
-            python3 -I scripts/clock_sources_lab.py "$1" "$2"
+            python3 -I scripts/clock_sources_probe.py "$1" "$2"
     elif [[ ${3:-} == --recover-sources ]]; then
         exec setpriv --bounding-set=-sys_time,-sys_admin,-net_admin \
-            python3 -I scripts/clock_recovery_lab.py "$1" "$2" "$4"
+            python3 -I scripts/clock_recovery_probe.py "$1" "$2" "$4"
     fi
     exec setpriv --bounding-set=-sys_time,-sys_admin,-net_admin \
-        python3 -I scripts/time_retention_lab.py "$@"
+        python3 -I scripts/time_retention_replay.py "$@"
 ' _ "$(readlink /proc/self/ns/net)" "$(readlink /proc/self/ns/mnt)" "$bin" "$@"

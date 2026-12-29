@@ -12,7 +12,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lab_retention as store
+import retention_store as store
 
 START = int(datetime(2028, 1, 1, tzinfo=timezone.utc).timestamp()) * 10**9
 HOUR = 3_600 * 10**9

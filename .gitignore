@@ -6,8 +6,8 @@
 *.sig
 *.zdict
 *.tar.gz
-/lab-output/
-/lab-output-*/
+/replay-output/
+/replay-output-*/
 /canonical-output/
 /native-zenoh/
 /dictionary-output/

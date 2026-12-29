@@ -23,6 +23,6 @@ jobs:
           python3 scripts/package_audit_bundle.py --out reports/velox-offline-evidence.tar.gz reports/workspace-test.txt reports/audit-test.txt reports/canary-gate.json reports/cargo-inventory.json reports/vendor-test.txt reports/vendor-inventory.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: velox-offline-lab-evidence
+          name: velox-offline-runtime-evidence
           path: reports/velox-offline-evidence.tar.gz
           if-no-files-found: error

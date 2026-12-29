@@ -1,0 +1,62 @@
+name: Embedded host integration
+on:
+  pull_request:
+    paths:
+      - 'canonical_model/signals.yaml'
+      - 'crates/runtime/velox-runtime/src/measurement.rs'
+      - 'crates/runtime/velox-runtime/src/measurement/**'
+      - 'crates/runtime/velox-runtime/src/catalog.rs'
+      - 'crates/runtime/velox-runtime/src/subscription.rs'
+      - 'crates/signals/velox-canonical-validate/src/quality.rs'
+      - '.github/workflows/embedded-native.yml'
+      - 'tests/embedded/**'
+      - 'scripts/embedded_contract.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: embedded-host-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ariel-os/ariel-os
+          ref: 00b3173a5c2bdb04f1f416473c759adb948e1cf5
+          path: upstream-ariel
+          persist-credentials: false
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39
+        with:
+          tool: laze@0.1.39
+      - name: Build Ariel OS Native sender
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.100.1
+          command -v ninja || sudo apt-get install -y ninja-build
+          bash tests/embedded/build-native.sh upstream-ariel "$RUNNER_TEMP/velox-eit"
+      - name: Exercise native sensor states
+        run: python3 tests/embedded/smoke.py "$RUNNER_TEMP/velox-eit"
+
+      - name: Build current Velox receiver
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          CARGO_PROFILE_TEST_DEBUG: '0'
+        run: bash tests/embedded/receiver/build.sh . "$RUNNER_TEMP/receiver"
+      - name: Run two-process fault scenarios
+        timeout-minutes: 5
+        run: |
+          python3 tests/embedded/integration.py "$RUNNER_TEMP/velox-eit" "$RUNNER_TEMP/receiver" "$RUNNER_TEMP/embedded-traces"
+      - name: Preserve synthetic source and decision traces
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: embedded-traces
+          path: ${{ runner.temp }}/embedded-traces
+          if-no-files-found: error
+          retention-days: 14

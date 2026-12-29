@@ -1,12 +1,14 @@
 # Linux observation boundaries and recovery
 
+English / [한국어](software-boundaries.ko.md)
+
 Use this profile for synthetic, finite observations. The vehicle-control
-surface remains empty. All time and size limits below are lab defaults.
+surface remains empty. All time and size limits below are test defaults.
 
 | Boundary | Enforcement | Verification |
 | --- | --- | --- |
 | Origin | The supervisor binds a UID, GID, process handle and one role per child. Each datagram carries kernel credentials and an increasing sequence. | `peer_gate::kernel_credentials_and_durable_audit` integration test |
-| Shared data | The finite collector seals both the header and frames before handoff. Each observer has a private cursor. | `same_uid_observer_cannot_modify_header_payload_or_length` and `verify_lab_outputs.py` |
+| Shared data | The finite collector seals both the header and frames before handoff. Each observer has a private cursor. | `same_uid_observer_cannot_modify_header_payload_or_length` and `verify_replay_outputs.py` |
 | Time | The host checks the local synchronization daemon, contributors, measurement age and uncertainty. | `host_clock` tests and `clock_evidence` example |
 | Transfer | Check the complete envelope, the original flush, the transport and the host clock before remote delivery. | `remote_policy`, `preflight` and native loopback tests |
 | Recovery | Stage a complete transaction, record the exact receipt digest, and expose attempts for inspection after interruption. | `delivery`, killed-writer and killed-sender tests |
@@ -14,7 +16,7 @@ surface remains empty. All time and size limits below are lab defaults.
 
 ## Choose the process boundary
 
-For finite replay use `scripts/run-local-lab.sh` or the AOT container.
+For finite replay use `scripts/run-local-replay.sh` or the AOT container.
 The supervisor writes a bounded, anonymous [memfd](https://man7.org/linux/man-pages/man2/memfd_create.2.html).
 It requires the [write, grow, shrink and seal restrictions](https://man7.org/linux/man-pages/man2/F_ADD_SEALS.2const.html),
 reads back the bytes against its validated frames and passes the descriptor to
@@ -44,7 +46,7 @@ refuses malformed or repeated requests, and applies the existing service
 role matrix. The sequence is local to one grant. Recreate the gate when
 replacing a process. A compromised authorized child, privileged kernel
 credentials, or execution of a different program within that child remain
-supervisor concerns. The [in-process harness](local-service-access.md)
+supervisor concerns. The [in-process test interface](local-service-access.md)
 still accepts synthetic identities for direct tests.
 
 ## Measure the local clock
@@ -65,7 +67,7 @@ contributor. The selected reference and each sample must be at most 300 seconds
 old. Add absolute correction, half the root delay rounded up and root dispersion.
 Take the larger of that estimate and the worst source's adjusted offset
 magnitude plus root distance. Add the query interval and decimal rounding
-allowance. The lab rejects estimates
+allowance. The runtime rejects estimates
 above 50 ms, queries over 100 ms, wall/boot discrepancies above 2 ms,
 resume transitions and evidence older than 250 ms. These thresholds implement
 a conservative local policy based on [chrony tracking and NTP reports](https://chrony-project.org/doc/4.6/chronyc.html).
@@ -154,7 +156,7 @@ cargo test --locked --offline -p velox-bridge --test peer_gate -- --ignored --ex
 bash scripts/test-spool-enospc.sh
 ```
 
-Run the last two checks only in an isolated Linux lab. The peer test needs
+Run the last two checks only in an isolated Linux environment. The peer test needs
 Python 3 at `/usr/bin/python3`, permission to change file owners and the
 ability to drop child credentials to UIDs and GIDs 65533 and 65534. It
 creates no accounts. Three children share the same connected socket.

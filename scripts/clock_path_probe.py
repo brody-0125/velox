@@ -1,0 +1,94 @@
+"""One-way delay on a private bridge, outside both NTS endpoint queues."""
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clock_delay_probe
+import retention_store as store
+import time_retention_replay as replay
+
+
+def link(role, address):
+    # ip netns binds only inside the wrapper's private /run and mount namespace.
+    name = "velox-" + role
+    port = "to-" + role
+    replay.run("ip", "netns", "add", name)
+    replay.run("ip", "link", "add", port, "type", "veth", "peer", "name", "eth0", "netns", name)
+    replay.run("ip", "link", "set", port, "master", "fixture", "up")
+    replay.run("ip", "-n", name, "link", "set", "lo", "up")
+    replay.run("ip", "-n", name, "link", "set", "eth0", "up")
+    replay.run("ip", "-n", name, "address", "add", address, "dev", "eth0")
+    store.require(not replay.run("ip", "-n", name, "route", "show", "default"), "unexpected uplink")
+    return ["ip", "netns", "exec", name, "setpriv", "--bounding-set=-sys_time,-sys_admin,-net_admin",
+            sys.executable, "-I", str(Path(__file__).resolve()), role]
+
+
+def verify_delay(queues, rows, delay):
+    """Reject an idle qdisc or a delay outside the clock's measured interval."""
+    queue, = [q for q in queues if q["kind"] == "netem" and q["handle"] == "30:"]
+    store.require(queue["packets"] > 0 and queue["drops"] == 0, "missing or dropped delayed packets")
+    recent = [row for row in rows if row and row["nts_authenticated"] and row["last_polls_received"]]
+    store.require(recent, "no recent authenticated poll")
+    observed = statistics.median(row["root_delay_ns"] for row in recent)
+    store.require(observed >= delay * 900_000, "delay absent from measured time path")
+    return dict(delayed_packets=queue["packets"], dropped_packets=queue["drops"],
+                median_root_delay_ns=observed)
+
+
+def experiment(binary, out, delay, direction):
+    replay.setup()
+    store.require(delay in (5, 75) and direction in ("request", "reply"), "unexpected delay")
+    replay.run("ip", "link", "add", "fixture", "type", "bridge")
+    replay.run("ip", "link", "set", "fixture", "up")
+    server = link("server", "192.0.2.1/24")
+    client = link("client", "192.0.2.2/24")
+    replay.run("ip", "-n", "velox-client", "address", "add", "192.0.2.3/32", "dev", "lo")
+    # Match only UDP time packets. Leave both the NTS key exchange and the
+    # loopback telemetry receiver outside the delayed class.
+    port, field = ("to-server", "dst_port") if direction == "request" else ("to-client", "src_port")
+    replay.run("tc", "qdisc", "add", "dev", port, "root", "handle", "1:", "prio",
+            "bands", "3", "priomap", *(["0"] * 16))
+    replay.run("tc", "qdisc", "add", "dev", port, "parent", "1:3", "handle", "30:",
+            "netem", "delay", f"{delay}ms")
+    replay.run("tc", "filter", "add", "dev", port, "protocol", "ip", "parent", "1:", "prio", "1",
+            "flower", "ip_proto", "udp", field, "123", "classid", "1:3")
+    with subprocess.Popen(server, stdin=subprocess.PIPE) as proc:
+        try:
+            replay.wait_for(lambda: proc.poll() is None and Path("/run/upstream/chronyd.sock").is_socket(),
+                         "private clock startup")
+            result = json.loads(replay.run(*client, binary, out, str(delay), timeout=240))
+            store.require(proc.poll() is None, "time server stopped")
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=15)
+            finally:
+                replay.stop_daemon(proc)
+    store.require(proc.returncode == 0, "time server shutdown")
+    queues = json.loads(replay.run("tc", "-s", "-j", "qdisc", "show", "dev", port))
+    rows = [json.loads(line)["evidence"] for line in (out / "samples.jsonl").read_bytes().splitlines()]
+    result.update(scope="isolated bridge netem", direction=direction, **verify_delay(queues, rows, delay))
+    (out / "report.json").write_bytes(store.canonical(result) + b"\n")
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if os.getpid() == 1 and len(args) == 4:
+        experiment(args[0], Path(args[1]).absolute(), int(args[2]), args[3])
+    else:
+        store.require(os.path.ismount("/run/velox-full") and not replay.run("ip", "route", "show", "default"),
+                      "use the namespace wrapper")
+        if args == ["server"]:
+            with replay.upstream():
+                sys.stdin.buffer.read(1)
+        else:
+            role, binary, saved, delay = args
+            store.require(role == "client" and delay in ("5", "75"), "unexpected observation")
+            replay.BIN, replay.OUT = Path(binary).absolute(), Path(saved).absolute()
+            replay.ROOT = replay.OUT / "archive"
+            print(json.dumps(clock_delay_probe.observe(int(delay))))

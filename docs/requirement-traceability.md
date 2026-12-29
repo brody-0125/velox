@@ -1,8 +1,10 @@
 # Review requirements-to-evidence traceability
 
+English / [한국어](requirement-traceability.ko.md)
+
 The local requirement inventory connects the advisory evidence checks to
 implementation references and review status. It covers the public-safe
-synthetic lab only. It does not substitute for an external specification,
+synthetic replay only. It does not substitute for an external specification,
 independent review, or release authorization.
 
 ## Render a matrix
@@ -11,7 +13,7 @@ Use Python 3.11 or later and Git. From the repository root, run:
 
 ```sh
 python3 scripts/render_requirement_trace.py \
-  --inventory release/examples/lab-requirements.json \
+  --inventory release/examples/runtime-requirements.json \
   --expected-sha "$(git rev-parse HEAD)"
 ```
 
@@ -23,13 +25,12 @@ checkout of the artifact's run revision that you have obtained independently
 from the run record. Set `RUN_SHA` to its full 40-character commit SHA and
 `COVERAGE_JSON` to the local path of the extracted `coverage.json`. Set
 `ARCHIVE_REF` to a reviewer-supplied run identifier (including the attempt or
-archive identifier
-when available). Distinct runs of the same revision should have distinct
+archive identifier when available). Distinct runs of the same revision should have distinct
 references. Run:
 
 ```sh
 python3 scripts/render_requirement_trace.py \
-  --inventory release/examples/lab-requirements.json \
+  --inventory release/examples/runtime-requirements.json \
   --expected-sha "$RUN_SHA" \
   --coverage "$COVERAGE_JSON" \
   --archive-ref "$ARCHIVE_REF" \
@@ -38,9 +39,14 @@ python3 scripts/render_requirement_trace.py \
 
 Select `--format json` for machine-readable rows. The script compares the
 expected SHA with the actual checkout and the artifact's recorded checkout.
-The renderer accepts coverage schema v2 only. Use the renderer from a\nseparate tool checkout when reviewing an older run revision: pass\n`--repo /path/to/run-checkout` and point `--inventory` to the intended\nlocal inventory. The renderer checks that the event, evidence mode, selected
+The renderer accepts coverage schema v2 only. Use the renderer from a
+separate tool checkout when reviewing an older run revision. Pass
+`--repo /path/to/run-checkout` and point `--inventory` to the intended
+local inventory. The renderer checks that the event, evidence mode, selected
 stages, check identifiers, and outcomes agree. It also checks that referenced files are present at that
-revision. Multiple evidence sources can refer to the same committed file;\nthe renderer checks that file once. Inventory references and row identifiers\nmust still be unique. The resulting matrix records the revision and
+revision. Multiple evidence sources can refer to the same committed file;
+the renderer checks that file once. Inventory references and row identifiers
+must still be unique. The resulting matrix records the revision and
 reviewer-supplied run/archive reference alongside each linked evidence result.
 The reference is required with coverage and omitted when coverage is absent. A schema mismatch, missing reference, duplicate identifier,
 or inconsistent stage outcome causes exit status 2.
@@ -53,10 +59,10 @@ can establish a local observation only for the revision and scope it describes.
 
 ## Read the rows
 
-Each row specifies a locally maintained `LAB-REQ` ID, its scope, source
+Each row specifies a locally maintained `VELOX-REQ` ID, its scope, source
 availability, implementation references, verification method, evidence
 reference, derived status, and rationale. The evidence reference uses the
-existing `LAB-EV` identifiers described in the
+existing `VELOX-EV` identifiers described in the
 [Evidence CI guide](evidence-ci.md). These identifiers are distinct from
 externally supplied specification identifiers.
 
@@ -66,16 +72,16 @@ externally supplied specification identifiers.
 | `partially_covered` | The linked check reported a partial observation, such as host-scoped measurements. |
 | `unverified` | No report is supplied, the check did not run, collection failed, or the check is unsupported. |
 | `external_review_required` | The evidence calls for separate review or the requirement is outside the available local source material. |
-| `not_applicable` | The stated requirement does not apply to the synthetic lab. |
+| `not_applicable` | The stated requirement does not apply to the synthetic replay. |
 
 Do not enter a manually assigned status in the inventory. The script derives
 status from the available evidence, and rejects a PASS for a skipped,
-pending, or blocked stage. An external-review or outside-lab row cannot
+pending, or blocked stage. An external-review or out-of-scope row cannot
 become implemented by attaching a local result. A row with
 `source_material: unavailable` does not assert that the row represents a
 verified external requirement.
 
-The bundled inventory is an example of the lab's advisory checks, not a
+The bundled inventory is an example of the runtime's advisory checks, not a
 complete external requirements catalog. Private specifications and their
 identifiers are not included. Add a local reference only after deciding its
 scope and available verification method. Keep missing external material

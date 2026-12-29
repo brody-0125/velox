@@ -1,5 +1,7 @@
 # Render an offline vehicle blueprint
 
+English / [한국어](vehicle-blueprint-renderer.ko.md)
+
 The renderer generates a conceptual diagram and its textual alternative from
 a validated [synthetic blueprint catalog](vehicle-blueprint.md). It uses only
 the Python standard library. It neither connects to a network nor creates

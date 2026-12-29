@@ -42,7 +42,8 @@ def inputs():
             f"{root}@0.1.0": {"source": "workspace", "features": ["aot"] if root == build.RUNTIME else []},
             "serde@1.0.0": {"source": sbom.CRATES_IO, "features": []},
         }
-        graph = build.normal_graph(f"0{root} v0.1.0 (/src/crates/{root})\n1serde v1.0.0", compiler, root)
+        group = "runtime" if root == build.RUNTIME else "signals"
+        graph = build.normal_graph(f"0{root} v0.1.0 (/src/crates/{group}/{root})\n1serde v1.0.0", compiler, root)
         graph["executables"] = {name: build.sha(name.encode()) for name in names}
         graphs[root] = graph
         binaries.update({f"/usr/local/bin/{name}": name.encode() for name in names})
@@ -107,7 +108,14 @@ class ImageTests(unittest.TestCase):
             for path, digest in hashes.items()
         ]}
 
-    def test_lab_aot_pins_are_complete_and_use_fixed_paths(self):
+    def test_previous_inventory_uses_exact_original_pin_path(self):
+        raw, doc = self.fixture_doc()
+        doc["files"][-1]["fileName"] = "." + evidence.LEGACY_PINS
+        evidence.check_fixture_inventory(doc, raw, legacy=True)
+        with self.assertRaises(ValueError):
+            evidence.check_fixture_inventory(doc, raw)
+
+    def test_replay_aot_pins_are_complete_and_use_fixed_paths(self):
         raw, doc = self.fixture_doc()
         evidence.check_fixture_inventory(doc, raw)
         lines = raw.splitlines(keepends=True)
@@ -116,7 +124,7 @@ class ImageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 evidence.fixture_pins(changed)
 
-    def test_lab_aot_inventory_rejects_changed_missing_and_duplicate_hashes(self):
+    def test_replay_aot_inventory_rejects_changed_missing_and_duplicate_hashes(self):
         raw, doc = self.fixture_doc()
         for i in range(len(doc["files"])):
             for action in ("remove", "change", "duplicate-file", "duplicate-digest", "alias"):
@@ -143,7 +151,7 @@ class ImageTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "fixture inventory differs"):
             evidence.capture(Path(tmp) / "bundle", DIGEST, REVISION, data, {"cargo": 3}, "f" * 64)
 
-    def lab(self):
+    def signed_bundle(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         dest = Path(tmp.name) / "bundle"
@@ -153,7 +161,7 @@ class ImageTests(unittest.TestCase):
         return dest, result
 
     def test_independent_key_pin_image_revision_and_artifacts(self):
-        dest, result = self.lab()
+        dest, result = self.signed_bundle()
         pin = result["issuer_key_sha256"]
         self.assertFalse(result["deployment_authorized"])
         for digest, revision, key in [("a" * 64, REVISION, pin), (DIGEST, "8" * 40, pin), (DIGEST, REVISION, "b" * 64)]:
@@ -168,7 +176,7 @@ class ImageTests(unittest.TestCase):
             path.write_bytes(original)
 
     def test_external_decision_signatures_are_distinct_scoped_and_never_deploy(self):
-        dest, result = self.lab()
+        dest, result = self.signed_bundle()
         approvals = dest.parent / "decisions"
         approvals.mkdir()
         issuer = result["issuer_key_sha256"]
@@ -188,7 +196,7 @@ class ImageTests(unittest.TestCase):
             evidence.run("openssl", "genpkey", "-algorithm", "ED25519", "-out", private)
             evidence.run("openssl", "pkey", "-in", private, "-pubout", "-out", public)
             pins[role] = evidence.key_id(public)
-            message.write_bytes(build.canonical({"scope": "offline_lab", "role": role,
+            message.write_bytes(build.canonical({"scope": "offline_replay", "role": role,
                 "issued_on": "2026-02-01", "expires_on": "2026-03-02", "decision": "accept",
                 "statement_sha256": result["statement_sha256"]}))
             evidence.run("openssl", "pkeyutl", "-sign", "-rawin", "-inkey", private,

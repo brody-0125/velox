@@ -1,0 +1,14 @@
+[package]
+name = "velox-vss-adapter"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+velox-canonical-validate = { path = "../velox-canonical-validate" }
+velox-shm-ipc = { path = "../../runtime/velox-shm-ipc" }
+velox-os-adapters = { path = "../../platform/velox-os-adapters" }
+
+[lints]
+workspace = true

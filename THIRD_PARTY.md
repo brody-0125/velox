@@ -1,5 +1,7 @@
 # Third-party dependencies
 
+English / [한국어](THIRD_PARTY.ko.md)
+
 The Rust dependency graph is defined by Cargo.lock. The following notices cover the major direct components; they do not replace the license inventory for a distributed build.
 
 | Component | Version | Declared license |
@@ -21,4 +23,4 @@ The lockfile selects curve25519-dalek 5.1.0 through ed25519-dalek 3.0.0 for [RUS
 
 Zenoh-pico source is fetched by the native build script from the pinned upstream commit. It is not copied into this repository. See its [license](https://github.com/eclipse-zenoh/zenoh-pico/blob/1.10.2/LICENSE) and [notice](https://github.com/eclipse-zenoh/zenoh-pico/blob/1.10.2/NOTICE.md) before redistributing linked binaries.
 
-The canonical model, replay samples, dictionary training inputs and fixture signing key are synthetic. No project-wide license has been selected for this private laboratory. Review all dependency and container image obligations before distributing a resulting binary.
+The canonical model, replay samples, dictionary training inputs and fixture signing key are synthetic. No project-wide license has been selected for this private project. Review all dependency and container image obligations before distributing a resulting binary.

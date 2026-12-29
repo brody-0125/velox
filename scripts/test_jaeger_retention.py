@@ -31,7 +31,7 @@ def request(port, path, body=None):
 
 def fixture(action, first, second):
     """Run only inside an isolated Linux network shared with one synthetic Jaeger."""
-    import lab_retention as store
+    import retention_store as store
     store.require({s for _, s in socket.if_nameindex()} == {"lo"}, "network isolation")
     until = time.monotonic() + 45
     while True:
@@ -118,7 +118,7 @@ def exercise(ttl, pull):
     def launch():
         cid = docker("run", "-d", *opts, "--network=none", "--user=10001:10001", *storage,
                      "--env=SPAN_STORAGE_TYPE=badger", JAEGER, "--badger.ephemeral=false",
-                     "--badger.directory-key=/badger/lab/key", "--badger.directory-value=/badger/lab/data",
+                     "--badger.directory-key=/badger/replay/key", "--badger.directory-value=/badger/replay/data",
                      f"--badger.span-store-ttl={ttl}s", "--collector.otlp.enabled=true",
                      "--collector.otlp.http.host-port=127.0.0.1:4318", "--query.http-server.host-port=127.0.0.1:16686")
         containers.append(cid)
@@ -132,7 +132,7 @@ def exercise(ttl, pull):
     def check(label, action="check"):
         nonlocal start, current
         files = []
-        for file in (Path(__file__).name, "lab_retention.py"):
+        for file in (Path(__file__).name, "retention_store.py"):
             files.extend(["--mount", f"type=bind,src={HERE / file},dst=/test/{file},readonly"])
         current = json.loads(docker("run", "--rm", *opts, "--user=10001:10001", *files,
                                     "--network", f"container:{containers[-1]}", PYTHON, "python", "-I",
@@ -155,7 +155,7 @@ def exercise(ttl, pull):
 
     try:
         docker("run", "--rm", *opts, "--network=none", "--cap-add=CHOWN", *storage, PYTHON,
-               "python", "-I", "-c", "import os; os.mkdir('/badger/lab',0o700); os.chown('/badger/lab',10001,10001)")
+               "python", "-I", "-c", "import os; os.mkdir('/badger/replay',0o700); os.chown('/badger/replay',10001,10001)")
         launch()
         check("initial", "submit")
         restart()

@@ -1,13 +1,15 @@
 # Dry-run target and rollback compatibility
 
+English / [한국어](dry-run-compatibility.ko.md)
+
 Use `velox_ota_audit::compatibility_report::dry_run` to check two proposed
-version snapshots in the local lab. A successful report identifies the exact
+version snapshots in the local runtime. A successful report identifies the exact
 artifact references checked and still sets `external_verification` to `HOLD`.
 Neither the inputs nor the output authorize deployment.
 
 ## What the library checks
 
-Supply the expected lab ID, target and rollback references, signed metadata for
+Supply the expected environment ID, target and rollback references, signed metadata for
 each reference, a trusted compatibility-evidence key, and a trusted UTC
 interval. Each snapshot must include one runtime, one diagnostic contract, and
 one signal schema. The runtime constrains the diagnostic contract and signal
@@ -15,7 +17,7 @@ schema. The diagnostic contract also constrains the signal schema. Each
 constraint is a signed inclusive version range. Missing, duplicate, or
 unexpected components and dependency edges reject the snapshot.
 
-The library checks that the signed lab ID, component, version, and SHA-256
+The library checks that the signed environment ID, component, version, and SHA-256
 claim match the request. Ed25519 signs the typed schema under the dedicated
 `velox:synthetic-compatibility-evidence:v1` domain followed by a zero byte. The
 caller supplies a key in the `CompatibilityEvidence` role. Active and retiring

@@ -1,7 +1,7 @@
 target/
 .git/
 reports/
-lab-output/
-lab-output-*/
+replay-output/
+replay-output-*/
 **/__pycache__/
 *.tar.gz

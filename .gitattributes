@@ -1,6 +1,6 @@
 # Keep executable scripts and Linux image build inputs identical on Windows.
 *.sh text eol=lf
-deploy/container/lab-aot.sha256 text eol=lf
+deploy/container/replay-aot.sha256 text eol=lf
 *.py text eol=lf
 Dockerfile text eol=lf
 Cargo.toml text eol=lf

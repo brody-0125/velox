@@ -1,0 +1,35 @@
+[package]
+name = "velox-runtime"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["jit", "aot"]
+jit = ["velox-wasm-host/jit"]
+aot = ["velox-wasm-host/aot"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ed25519-dalek.workspace = true
+velox-canonical-validate = { path = "../../signals/velox-canonical-validate" }
+velox-shm-ipc = { path = "../velox-shm-ipc" }
+velox-os-adapters = { path = "../../platform/velox-os-adapters" }
+velox-wasm-host = { path = "../velox-wasm-host", default-features = false }
+velox-metrics-ns = { path = "../../observability/velox-metrics-ns" }
+velox-spool = { path = "../../delivery/velox-spool" }
+
+[dev-dependencies]
+wat = "1"
+
+[lints]
+workspace = true
+
+# Synthetic golden-vector cross-crate example, not the runtime dependency path.
+[dev-dependencies.velox-contracts]
+path = "../../signals/velox-contracts"
+[dev-dependencies.velox-ota-audit]
+path = "../../platform/velox-ota-audit"
+[dev-dependencies.zstd]
+workspace = true

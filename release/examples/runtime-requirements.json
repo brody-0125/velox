@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "scope": "public-safe synthetic replay only",
+  "rows": [
+    {
+      "id": "VELOX-REQ-001",
+      "scope": "local_runtime",
+      "source_material": "available",
+      "summary": "Exercise a synthetic evidence review and incomplete-evidence hold",
+      "implementation_refs": ["scripts/evaluate_canary_gate.py", "scripts/tests/test_evidence_ci.py"],
+      "verification_method": "Advisory CI synthetic canary",
+      "evidence_ref": "VELOX-EV-001",
+      "rationale": "The check establishes only the synthetic review and hold outcomes."
+    },
+    {
+      "id": "VELOX-REQ-002",
+      "scope": "local_runtime",
+      "source_material": "available",
+      "summary": "Record a source dependency inventory",
+      "implementation_refs": ["scripts/cargo-lock-inventory.py", "scripts/evidence_ci.py"],
+      "verification_method": "Advisory CI lockfile inventory",
+      "evidence_ref": "VELOX-EV-002",
+      "rationale": "The inventory describes the event commit's lockfile, not a built product."
+    },
+    {
+      "id": "VELOX-REQ-003",
+      "scope": "local_runtime",
+      "source_material": "available",
+      "summary": "Record a dated advisory scan observation",
+      "implementation_refs": ["scripts/evidence_ci.py", "scripts/tests/test_evidence_ci.py"],
+      "verification_method": "Advisory CI lockfile scan",
+      "evidence_ref": "VELOX-EV-003",
+      "rationale": "Reported findings require review; no findings in one snapshot do not establish a general guarantee."
+    },
+    {
+      "id": "VELOX-REQ-004",
+      "scope": "local_runtime",
+      "source_material": "available",
+      "summary": "Collect host-scoped synthetic benchmark observations",
+      "implementation_refs": ["scripts/evidence_ci.py", "scripts/run_benchmarks.sh"],
+      "verification_method": "Advisory Full Evidence benchmarks",
+      "evidence_ref": "VELOX-EV-004",
+      "rationale": "A measured result is partial evidence limited to the reported host and workload."
+    },
+    {
+      "id": "VELOX-REQ-005",
+      "scope": "external_review",
+      "source_material": "available",
+      "summary": "Track evidence outside the local runtime",
+      "implementation_refs": ["docs/evidence-ci.md"],
+      "verification_method": "Independent evidence review",
+      "evidence_ref": "VELOX-EV-005",
+      "rationale": "Local CI does not establish external qualification."
+    },
+    {
+      "id": "VELOX-REQ-006",
+      "scope": "external_review",
+      "source_material": "available",
+      "summary": "Distinguish source inventory from product component records",
+      "implementation_refs": ["docs/evidence-ci.md"],
+      "verification_method": "Independent product artifact review",
+      "evidence_ref": "VELOX-EV-006",
+      "rationale": "A lockfile is not a product component record."
+    },
+    {
+      "id": "VELOX-REQ-007",
+      "scope": "external_review",
+      "source_material": "unavailable",
+      "summary": "External specification references not present in this inventory",
+      "implementation_refs": [],
+      "verification_method": "Review against separately supplied source material",
+      "evidence_ref": null,
+      "rationale": "The local sample neither enumerates private requirement identifiers nor establishes their coverage."
+    },
+    {
+      "id": "VELOX-REQ-008",
+      "scope": "outside_runtime",
+      "source_material": "available",
+      "summary": "Release authorization",
+      "implementation_refs": [],
+      "verification_method": "Not applicable to the synthetic replay",
+      "evidence_ref": null,
+      "rationale": "The local review matrix does not authorize any release."
+    }
+  ]
+}

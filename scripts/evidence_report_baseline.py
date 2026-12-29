@@ -115,10 +115,12 @@ def acquire(mode, expected_sha, env=os.environ, get=metadata, get_zip=download):
                          mode, int(env["GITHUB_RUN_NUMBER"]), repo)
         if run is None:
             return None, "no prior successful main run with the same mode was found"
-        expected_name = f"velox-lab-evidence-{run['id']}-{run['run_attempt']}"
+        suffix = f"{run['id']}-{run['run_attempt']}"
+        # During migration the last successful main run may use the earlier name.
+        names = (f"velox-runtime-evidence-{suffix}", f"velox-lab-evidence-{suffix}")
         items = get(api, f"/actions/runs/{run['id']}/artifacts?per_page=10", token)["artifacts"]
         matches = [
-            item for item in items if item.get("name") == expected_name and item.get("expired") is False
+            item for item in items if item.get("name") in names and item.get("expired") is False
             and type(item.get("size_in_bytes")) is int and 0 < item["size_in_bytes"] <= MAX_ZIP
             and type(item.get("id")) is int and item["id"] > 0
         ]

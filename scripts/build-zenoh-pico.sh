@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the exact native local-lab profile in an isolated caller-selected directory.
+# Build the exact native local-replay profile in an isolated caller-selected directory.
 set -euo pipefail
 if [[ $# != 1 ]]; then
   echo "usage: $0 NEW_BUILD_DIRECTORY" >&2

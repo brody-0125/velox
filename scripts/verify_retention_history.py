@@ -9,8 +9,8 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lab_retention as store
-from lab_retention import require
+import retention_store as store
+from retention_store import require
 
 NANO = 1_000_000_000
 FIRST_TIMED_PROBE = 100
