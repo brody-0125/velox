@@ -8,6 +8,8 @@ English / [한국어](runtime.ko.md)
 
 The [CLI](../../crates/runtime/velox-runtime/src/cli.rs) validates the complete finite input before publishing. It rejects a zero boot nonce and limits input to 16 MiB. That input limit does not bound the total memory needed for parsed records, frames and Wasmtime.
 
+The sentinel evaluates each frame once in `observe` and serializes its scored observation directly. The other runtime readers use `Catalog::local_record`. Preserve the distinct JSON fields (`quality` for the sentinel and `signal_quality` for diagnostics) and the order of quarantine reporting, audit writes and output.
+
 ```mermaid
 flowchart TD
     A[Validated input] --> B{Invocation}
