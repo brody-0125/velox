@@ -40,6 +40,16 @@ def records(path):
                 yield row
 
 
+def milli(value):
+    check(type(value) in (int, float) and math.isfinite(value), "invalid reading")
+    scaled = value * 1000.0
+    if not math.isfinite(scaled):
+        return None
+    fraction, whole = math.modf(scaled)
+    rounded = int(whole) + (fraction >= 0.5) - (fraction <= -0.5)
+    return rounded if -(2**31) <= rounded < 2**31 else None
+
+
 def summarize(root, rule):
     events = records(root / "schedule.jsonl")
     header = next(events, {})
@@ -99,18 +109,18 @@ def summarize(root, rule):
         require(row["rule_revision"] == 1, "unexpected rule revision")
         outcomes[state] += 1
         if state == "evaluated":
-            scaled = view["value"] * 1000
-            score = int(math.copysign(math.floor(abs(scaled) + 0.5), scaled))
+            score = milli(view["value"])
             require(rule == "identity" and type(execution["score"]) is int
                     and execution["score"] == score, "wrong identity score")
         else:
             require("score" not in execution, "score without successful execution")
         if state == "fallback":
+            require(milli(view["value"]) is not None, "fallback without representable input")
             require(execution["newly_quarantined"] is (transitions == 0), "quarantine count")
             transitions += int(execution["newly_quarantined"])
             reasons["rule/" + execution["cause"]] += 1
         if state == "unrepresentable":
-            require(not -(2**31) <= round(view["value"] * 1000) < 2**31, "spurious overflow")
+            require(milli(view["value"]) is None, "spurious overflow")
     check(count and sum(inputs.values()) == sum(outcomes.values()) == count, "event balance")
     return dict(events=count, inputs=dict(inputs), executions=dict(outcomes),
                 reasons=dict(reasons), quarantine_transitions=transitions,

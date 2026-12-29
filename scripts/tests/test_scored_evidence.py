@@ -42,6 +42,14 @@ class EvidenceTest(unittest.TestCase):
     def write(self, name, rows):
         (self.root / (name + ".jsonl")).write_text("".join(json.dumps(r) + "\n" for r in rows))
 
+    def test_rust_milli_contract(self):
+        for value, result in [(0.0005, 1), (-0.0005, -1), (0.0004999999999999999, 0),
+                              (-2147483.648, -(2**31)), (-2147483.6485, None),
+                              (2147483.6475, None)]:
+            self.assertEqual(evidence.milli(value), result)
+        with self.assertRaises(ValueError):
+            evidence.milli(True)
+
     def test_gap_is_not_confirmed_loss(self):
         result = evidence.summarize(self.root, "identity")
         self.assertEqual(result["observed_sequence_gaps"], 1)

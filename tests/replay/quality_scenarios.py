@@ -30,9 +30,35 @@ def main(binary, tests):
                 self.assertEqual("score" in row["execution"], expected)
             return decisions
 
+        def test_t07_t08_queue_age_and_score_boundary(self):
+            ms = module.MS
+            for capture, expected in [
+                (module.measured(0), "expired"),
+                (dict(kind="bounded", max_delay_ns=95*ms), None),
+                (dict(kind="bounded", max_delay_ns=96*ms), "ttl_uncertain"),
+            ]:
+                event = module.deliver(1, 120*ms, ingest=115*ms, capture=capture)
+                row, = self.execute([event], module.manifest(recovery=1))
+                if expected is None:
+                    self.assertEqual(row["execution"]["score"], 12500)
+                else:
+                    self.assertEqual(module.view(row)["reason"], expected)
+                    self.assertEqual(row["execution"], dict(status="skipped"))
+
+        def test_t10_withdrawals_reset_score_eligibility(self):
+            events = [module.deliver(i, i*module.MS, raw=0,
+                       result=dict(kind=kind) if kind else None)
+                      for i, kind in enumerate((None, None, None, "temporarily_unavailable",
+                                                "disabled", None, None, None), 1)]
+            rows = self.execute(events)
+            self.assertEqual([r["execution"].get("score") for r in rows],
+                             [None, None, 0, None, None, None, None, 0])
+            self.assertEqual([module.view(r)["reason"] for r in rows[3:5]],
+                             ["temporarily_unavailable", "channel_disabled"])
+
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Scored)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    if not result.wasSuccessful() or result.testsRun < 12 or result.skipped:
+    if not result.wasSuccessful() or result.testsRun < 17 or result.skipped:
         raise SystemExit(1)
 
 
