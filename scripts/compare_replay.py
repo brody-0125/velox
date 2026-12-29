@@ -46,10 +46,11 @@ def semantics(out):
     return rows, metrics
 
 
-def compare(base, head, work):
-    bins = [work / name for name in ("base", "head")]
-    for root, dest in zip((base, head), bins):
-        build(root, work / "target", dest)
+def compare(base, head, work, reuse_head=False):
+    bins = [work / ("baseline" if reuse_head else "base"), work / "head"]
+    build(base, work / "target", bins[0])
+    if not reuse_head:
+        build(head, work / "target", bins[1])
     # Avoid scheduling-dependent TTL transitions in the timing workload.
     registry = work / "registry.yaml"
     source = (base / "canonical_model/signals.yaml").read_text()
@@ -81,5 +82,13 @@ def compare(base, head, work):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) not in (3, 4):
+        sys.exit("usage: compare_replay.py BASE HEAD [DESIGN_BASELINE]")
     with tempfile.TemporaryDirectory() as tmp:
-        compare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(tmp))
+        work = Path(tmp)
+        base, head = (Path(arg).resolve() for arg in sys.argv[1:3])
+        print("Comparison against PR base", flush=True)
+        compare(base, head, work)
+        if len(sys.argv) == 4:
+            print("Comparison against design baseline", flush=True)
+            compare(Path(sys.argv[3]).resolve(), head, work, reuse_head=True)
