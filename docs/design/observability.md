@@ -39,3 +39,11 @@ Immediate handling conveys urgency only. An untrusted observation stays local un
 ## Refactor review
 
 Moving sampling out of the exporter would change the [runtime dependency closure](README.md#direct-package-dependencies). Compare fixed trace IDs, overlapping anomaly flags, the replay summary and network isolation before evaluating build size. This remains a candidate change.
+
+## HTTP spool writer
+
+The [retention probe](../../crates/observability/velox-metrics-exporter/examples/retention_probe.rs) starts `http_sink::SpoolWriter::start(queue, 4)` and calls `writer.send(&sink, outcome)` or its time-checked variants. Existing `sink.send` callers still write inline. Neither local replay nor interval aggregation starts this thread.
+
+Share the writer with `Arc`. Bound concurrent requests and their bytes separately. A slot holds one command. A successful HTTP attempt normally needs two commands. A full channel suspends the caller. Stop producers, await outstanding calls, recover sole ownership and call `shutdown().await` to drain and join. Reconcile uncertain operations from the journal after any worker failure. See [ADR 0005](../decisions/0005-spool-writer.md).
+
+Read `metrics()` for reserved depth, observed high water, full reservations, submissions, completions, I/O errors, abandoned replies and worker closure errors. `admission_ns`, `queue_ns` and `service_ns` accumulate time to acquire a slot, time after admission until execution and time in storage respectively. `max_queue_ns` is the largest individual queue wait. These process-local counters can change during a snapshot. The probe emits them to stderr and preserves its stdout result.

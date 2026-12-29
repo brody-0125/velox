@@ -9,6 +9,7 @@ An architecture decision record (ADR) explains a choice that future maintainers 
 | ID | Decision | Status | Evidence |
 | --- | --- | --- | --- |
 | [0001](0001-workspace-groups.md) | Group packages by responsibility and preserve Cargo identities | Accepted, recorded retrospectively | [PR #72](https://github.com/brody-0125/velox/pull/72) |
+| [0005](0005-spool-writer.md) | Run HTTP journal operations on a bounded writer | Proposed | [Writer checks](https://github.com/brody-0125/velox/actions/runs/52477883705) |
 
 ## When to write one
 

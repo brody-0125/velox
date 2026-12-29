@@ -154,3 +154,5 @@ cargo tree --locked --offline -p velox-runtime -e normal
 The reverse tree identifies downstream users of the spool. The forward tree shows normal runtime dependencies. Neither includes development-only edges. Run the [workspace checks](../README.md#verification) when shared contracts, features or public APIs change.
 
 When adding or moving a package, update its section here and its link in the [architecture index](architecture.md#workspace-modules). Keep behavioral guarantees and benchmark results in their linked guides.
+
+[writer.rs](../crates/observability/velox-metrics-exporter/src/http_sink/writer.rs) owns the optional HTTP journal thread, bounded admission and writer metrics. See [writer tests](../crates/observability/velox-metrics-exporter/src/http_sink/tests/writer.rs).

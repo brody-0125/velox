@@ -7,6 +7,7 @@
 | 기록 | 상태 |
 | --- | --- |
 | [0001 패키지 배치](0001-workspace-groups.ko.md) | Accepted, 병합 후 작성 |
+| [0005 HTTP 스풀 전용 스레드](0005-spool-writer.ko.md) | Proposed |
 
 ## 언제 작성하는가
 
