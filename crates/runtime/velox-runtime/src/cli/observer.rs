@@ -54,22 +54,28 @@ impl Observer {
             last = Instant::now();
             lost_total = lost_total.saturating_add(lost);
             let now = VehicleOsAdapter::read_boottime_ns().map_err(io_error)?;
-            let record = if let Some(host) = self.host.as_mut() {
-                sentinel::record(&self.catalog, host, &mut self.queue, &frame, now, lost)?
-            } else {
-                self.catalog.local_record(&frame, now, lost)?
-            };
-            match self.slot {
+            let record = match self.slot {
                 ConsumerSlot::MetricsExporter => {
-                    metrics.record(&mut self.queue, &frame, now, lost, record)?;
+                    let (record, quality) =
+                        self.catalog.local_record_with_quality(&frame, now, lost)?;
+                    metrics.record(&mut self.queue, &frame, now, lost, record, quality)?;
                     continue;
                 }
-                ConsumerSlot::SpoolWriter => {
-                    self.queue
-                        .append_record(SpoolClass::MediumWindow, &record, Some(true))?;
+                ConsumerSlot::SignalSentinel => {
+                    let host = self
+                        .host
+                        .as_mut()
+                        .ok_or_else(|| io_error("missing sentinel host"))?;
+                    sentinel::record(&self.catalog, host, &mut self.queue, &frame, now, lost)?
                 }
-                ConsumerSlot::SignalSentinel | ConsumerSlot::LocalDiagCli => {}
+                ConsumerSlot::SpoolWriter | ConsumerSlot::LocalDiagCli => {
+                    self.catalog.local_record(&frame, now, lost)?
+                }
                 ConsumerSlot::VssAdapter => unreachable!("VSS uses a separate executable"),
+            };
+            if self.slot == ConsumerSlot::SpoolWriter {
+                self.queue
+                    .append_record(SpoolClass::MediumWindow, &record, Some(true))?;
             }
             write_line(&mut output, &record)?;
         }
