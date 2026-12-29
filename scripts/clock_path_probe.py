@@ -8,6 +8,7 @@ import socket
 import statistics
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import clock_delay_probe
@@ -30,21 +31,30 @@ def link(role, address):
             sys.executable, "-I", str(Path(__file__).resolve()), role]
 
 
-def verify_delay(queues, rows, delay):
-    """Reject an idle qdisc or a delay outside the clock's measured interval."""
-    queue, = [q for q in queues if q["kind"] == "netem" and q["handle"] == "30:"]
-    store.require(queue["packets"] > 0 and queue["drops"] == 0, "missing or dropped delayed packets")
+def verify_delay(stats, rows, delay, direction):
+    """Check actual forwarding times and the clock's independent observations."""
+    store.require(stats["direction"] == direction and stats["requests"] > 0
+                  and stats["requests"] == stats["replies"] == len(stats["holds_ns"])
+                  and min(stats["holds_ns"]) >= delay * 1_000_000, "incomplete or short delay")
     recent = [row for row in rows if row and row["nts_authenticated"] and row["last_polls_received"]]
     store.require(recent, "no recent authenticated poll")
     observed = statistics.median(row["root_delay_ns"] for row in recent)
     store.require(observed >= delay * 900_000,
                   f"median root delay {observed} ns below 90% of {delay} ms")
-    return dict(delayed_packets=queue["packets"], dropped_packets=queue["drops"],
+    return dict(delayed_packets=stats["requests"], minimum_hold_ns=min(stats["holds_ns"]),
                 median_root_delay_ns=observed)
 
 
-def forward_time_packets():
+def forward_time_packets(delay, direction):
     """Only relay opaque NTS datagrams between the two fixed private endpoints."""
+    store.require(delay in (5, 75) and direction in ("request", "reply"), "unexpected relay mode")
+    stats = dict(requests=0, replies=0, direction=direction, holds_ns=[])
+
+    def hold():
+        start = time.monotonic_ns()
+        time.sleep(delay / 1000)
+        stats["holds_ns"].append(time.monotonic_ns() - start)
+
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as front, \
             socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as back:
         front.bind(("192.0.2.4", 123))
@@ -54,11 +64,19 @@ def forward_time_packets():
         while True:
             ready, _, _ = select.select([sys.stdin, front], [], [])
             if sys.stdin in ready:
+                (replay.NTS / "relay.json").write_bytes(store.canonical(stats))
                 return
             request, peer = front.recvfrom(65535)
             store.require(peer[0] == "192.0.2.2", "unexpected clock client")
+            stats["requests"] += 1
+            if direction == "request":
+                hold()
             back.send(request)
-            front.sendto(back.recv(65535), peer)
+            reply = back.recv(65535)
+            if direction == "reply":
+                hold()
+            front.sendto(reply, peer)
+            stats["replies"] += 1
 
 
 @contextmanager
@@ -85,25 +103,14 @@ def experiment(binary, out, delay, direction):
     client = link("client", "192.0.2.2/24")
     relay = link("relay", "192.0.2.4/24")
     replay.run("ip", "-n", "velox-client", "address", "add", "192.0.2.3/32", "dev", "lo")
-    # Match only UDP time packets. Leave both the NTS key exchange and the
-    # loopback telemetry receiver outside the delayed class.
-    # A veth can preserve a timestamp taken before netem. Queue *before*
-    # the forwarding socket so a fresh datagram starts after the delay.
-    port = "to-relay"
-    field = "dst_port" if direction == "request" else "src_port"
-    replay.run("tc", "qdisc", "add", "dev", port, "root", "handle", "1:", "prio",
-            "bands", "3", "priomap", *(["0"] * 16))
-    replay.run("tc", "qdisc", "add", "dev", port, "parent", "1:3", "handle", "30:",
-            "netem", "delay", f"{delay}ms")
-    replay.run("tc", "filter", "add", "dev", port, "protocol", "ip", "parent", "1:", "prio", "1",
-            "flower", "ip_proto", "udp", field, "123", "classid", "1:3")
+    relay.extend([str(delay), direction])
     with service(server, Path("/run/upstream/chronyd.sock").is_socket) as clock, \
             service(relay, Path("/run/velox-time/relay-ready").exists) as hop:
         result = json.loads(replay.run(*client, binary, out, str(delay), timeout=240))
         store.require(clock.poll() is None and hop.poll() is None, "time path stopped")
-    queues = json.loads(replay.run("tc", "-s", "-j", "qdisc", "show", "dev", port))
+    stats = json.loads((replay.NTS / "relay.json").read_bytes())
     rows = [json.loads(line)["evidence"] for line in (out / "samples.jsonl").read_bytes().splitlines()]
-    result.update(scope="isolated bridge netem", direction=direction, **verify_delay(queues, rows, delay))
+    result.update(scope="isolated UDP relay", direction=direction, **verify_delay(stats, rows, delay, direction))
     (out / "report.json").write_bytes(store.canonical(result) + b"\n")
     print(json.dumps(result))
 
@@ -118,8 +125,8 @@ if __name__ == "__main__":
         if args == ["server"]:
             with replay.upstream(relay=True):
                 sys.stdin.buffer.read(1)
-        elif args == ["relay"]:
-            forward_time_packets()
+        elif len(args) == 3 and args[0] == "relay":
+            forward_time_packets(int(args[1]), args[2])
         else:
             role, binary, saved, delay = args
             store.require(role == "client" and delay in ("5", "75"), "unexpected observation")

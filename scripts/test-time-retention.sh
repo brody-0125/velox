@@ -17,7 +17,7 @@ done
 getent passwd _chrony >/dev/null
 command -v strace >/dev/null
 if [[ ${2:-} == --delay-ms ]]; then
-    command -v tc >/dev/null
+    if [[ $# == 3 ]]; then command -v tc >/dev/null; fi
     [[ $3 == 5 || $3 == 75 ]] || exit 2
 fi
 cargo build --locked --offline -p velox-metrics-exporter --example retention_probe \

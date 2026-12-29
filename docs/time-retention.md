@@ -258,10 +258,8 @@ describes the loopback queue. Use the chrony reports for the observed delay.
 ### Delay one direction between the time endpoints
 
 To test path asymmetry, use a private bridge between the client, a UDP relay
-and the server in three network namespaces. The Linux kernel must support bridges, veth pairs,
-[PRIO](https://man7.org/linux/man-pages/man8/tc-prio.8.html),
-[flower](https://man7.org/linux/man-pages/man8/tc-flower.8.html) and
-netem. The setup process creates the namespaces under the private `/run`.
+and the server in three network namespaces. Linux must support bridges
+and veth pairs. The setup process creates the namespaces under the private `/run`.
 Neither endpoint can administer the network or change the clock.
 
 ```bash
@@ -271,15 +269,13 @@ scripts/test-time-retention.sh ./replay-output-reply-low --delay-ms 5 reply
 scripts/test-time-retention.sh ./replay-output-reply-high --delay-ms 75 reply
 ```
 
-Only the chosen direction of UDP time traffic crosses the delayed queue.
-NTS key exchange stays direct. The server advertises the relay address for
-time packets. The relay forwards each datagram unchanged to its fixed peer.
-Netem acts before the relay reads the datagram, so the receiving clock sees
-a fresh packet timestamp after the delay. Telemetry stays local. A queue on
-the endpoint itself can precede the [kernel transmit timestamp](https://docs.kernel.org/networking/timestamping.html).
-Check both the queue counters and the path the clock actually observed.
-Require delayed packets, zero queue drops and a median root delay of at
-least 90% of the configured delay among authenticated recent polls.
+NTS key exchange stays direct. The server advertises the private relay
+address for UDP time packets. The relay holds only the requested direction
+and forwards the original bytes. Telemetry stays local. Require at least
+one exchange, a reply for every forwarded request and a measured hold
+of at least the configured interval for each exchange. Independently check
+that the median root delay is at least 90% of the configured interval among
+authenticated recent polls.
 This is a fixture check. The same 50 ms admission limit applies throughout.
 The endpoints still share a host clock.
 

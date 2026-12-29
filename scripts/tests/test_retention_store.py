@@ -68,19 +68,20 @@ class RetentionTests(unittest.TestCase):
         delayed.check_window(rows, 60, 180)
 
     def test_one_way_delay_must_reach_the_measured_interval(self):
-        queue = dict(kind="netem", handle="30:", packets=19, drops=0)
+        stats = dict(direction="request", requests=2, replies=2, holds_ns=[75_000_000, 75_000_100])
         ok = dict(root_delay_ns=75_000_000, nts_authenticated=True, last_polls_received=True)
         short = dict(ok, root_delay_ns=30_000)
-        self.assertEqual(path_probe.verify_delay([queue], [ok, short, ok], 75),
-                         dict(delayed_packets=19, dropped_packets=0, median_root_delay_ns=75_000_000))
-        for bad in (dict(queue, packets=0), dict(queue, drops=1), dict(queue, handle="10:")):
+        self.assertEqual(path_probe.verify_delay(stats, [ok, short, ok], 75, "request"),
+                         dict(delayed_packets=2, minimum_hold_ns=75_000_000, median_root_delay_ns=75_000_000))
+        for bad in (dict(stats, requests=0), dict(stats, replies=1), dict(stats, direction="reply"),
+                    dict(stats, holds_ns=[]), dict(stats, holds_ns=[74_999_999, 75_000_100])):
             with self.assertRaises(ValueError):
-                path_probe.verify_delay([bad], [ok], 75)
+                path_probe.verify_delay(bad, [ok], 75, "request")
         with self.assertRaises(ValueError):
-            path_probe.verify_delay([queue], [ok, short, short, dict(ok, last_polls_received=False),
-                                            dict(ok, nts_authenticated=False), None], 75)
+            path_probe.verify_delay(stats, [ok, short, short, dict(ok, last_polls_received=False),
+                                            dict(ok, nts_authenticated=False), None], 75, "request")
         with self.assertRaises(ValueError):
-            path_probe.verify_delay([queue], [None, dict(ok, last_polls_received=False)], 75)
+            path_probe.verify_delay(stats, [None, dict(ok, last_polls_received=False)], 75, "request")
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
