@@ -39,7 +39,9 @@ fn wheel_reference_preserves_error_and_queue_delay_through_the_quality_boundary(
     let capture = CaptureTime::BoundedGatewayDelay {
         max_delay_ns: 80_000_000,
     };
-    let item = source.capture("front_left", 1, "m/s", raw, capture).unwrap();
+    let item = source
+        .capture("front_left", 1, "m/s", raw, capture)
+        .unwrap();
     let m = source.receive(item, clock.stamp(80_000_000)).unwrap();
     let Sample::Reading { value, accuracy } = m.sample else {
         panic!("expected a numeric wheel reading");
@@ -75,7 +77,10 @@ fn wheel_reference_preserves_error_and_queue_delay_through_the_quality_boundary(
         time: m.time,
     };
     let boundary = clock.stamp(100_000_000);
-    assert_eq!(sub.observe(observation, boundary, Some(0)), Ingest::Accepted);
+    assert_eq!(
+        sub.observe(observation, boundary, Some(0)),
+        Ingest::Accepted
+    );
     let Latest::Fresh { age, .. } = sub.advance(boundary, Some(0)) else {
         panic!("the TTL endpoint must be included");
     };
