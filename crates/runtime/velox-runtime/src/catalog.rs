@@ -2,14 +2,13 @@ use super::io_error;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io, path::Path};
+use velox_canonical_validate::quality::SignalLimits;
 use velox_shm_ipc::TracedCanonicalFrame;
 
 #[derive(Clone, Debug)]
 struct Signal {
     name: String,
-    min: f64,
-    max: f64,
-    ttl_ns: u64,
+    limits: SignalLimits,
 }
 pub struct Catalog {
     signals: BTreeMap<u32, Signal>,
@@ -42,16 +41,7 @@ impl Catalog {
                     .as_str()
                     .ok_or_else(|| io_error("signal name"))?
                     .into(),
-                min: s["valid_range"][0]
-                    .as_f64()
-                    .ok_or_else(|| io_error("range"))?,
-                max: s["valid_range"][1]
-                    .as_f64()
-                    .ok_or_else(|| io_error("range"))?,
-                ttl_ns: s["default_ttl_ms"]
-                    .as_u64()
-                    .and_then(|v| v.checked_mul(1_000_000))
-                    .ok_or_else(|| io_error("ttl"))?,
+                limits: SignalLimits::from_definition(s).map_err(io_error)?,
             };
             if id == 0 || signals.insert(id, signal).is_some() {
                 return Err(io_error("duplicate or zero signal_id"));
@@ -72,7 +62,7 @@ impl Catalog {
         }
         // Invalid samples carry no usable value. The zero placeholder is never
         // emitted as a valid observation by the consumers.
-        if quality == 2 || !value.is_finite() || value < s.min || value > s.max {
+        if quality == 2 || !s.limits.contains(value) {
             return Ok((0.0, 2));
         }
         Ok((value, quality))
@@ -87,17 +77,11 @@ impl Catalog {
             .signals
             .get(&frame.signal_id)
             .ok_or_else(|| io_error("unknown signal_id"))?;
-        let age = now
-            .checked_sub(frame.ingest_boot_ns)
+        let (quality, age) = s
+            .limits
+            .evaluate(frame.value, frame.quality, frame.ingest_boot_ns, now)
             .ok_or_else(|| io_error("boot time regression"))?;
-        let q = if frame.quality == 2 || frame.value < s.min || frame.value > s.max {
-            "INVALID"
-        } else if frame.quality == 1 || age > s.ttl_ns {
-            "STALE"
-        } else {
-            "OK"
-        };
-        Ok((&s.name, q, age))
+        Ok((&s.name, quality.label(), age))
     }
     pub fn local_record(
         &self,
