@@ -1,5 +1,5 @@
 use super::*;
-use velox_metrics_exporter::{AdaptiveEdgeSampler, SampleDecision, SpanSampleInput};
+use velox_metrics_ns::sampling::{AdaptiveEdgeSampler, SampleDecision, SpanSampleInput};
 use velox_metrics_ns::LatencyHistogramNs;
 use velox_shm_ipc::TracedCanonicalFrame;
 

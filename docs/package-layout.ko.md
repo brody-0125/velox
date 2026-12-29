@@ -12,8 +12,8 @@
 | runtime | [velox-runtime](package-layout.md#velox-runtime) | 입력 검사와 관측 프로세스 실행 |
 | runtime | [velox-shm-ipc](package-layout.md#velox-shm-ipc) | 스냅샷, 링과 읽기 위치 관리 |
 | runtime | [velox-wasm-host](package-layout.md#velox-wasm-host) | Wasm 규칙 실행과 격리 |
-| observability | [velox-metrics-ns](package-layout.md#velox-metrics-ns) | 히스토그램과 트레이스 링 |
-| observability | [velox-metrics-exporter](package-layout.md#velox-metrics-exporter) | 표본 선택, 구간 집계와 HTTP 응답 처리 |
+| observability | [velox-metrics-ns](package-layout.md#velox-metrics-ns) | 히스토그램, 트레이스 링과 표본 선택 |
+| observability | [velox-metrics-exporter](package-layout.md#velox-metrics-exporter) | 구간 집계, 전송 처리와 HTTP 응답 판정 |
 | delivery | [velox-bridge](package-layout.md#velox-bridge) | 이벤트 분류와 배치 전송 |
 | delivery | [velox-spool](package-layout.md#velox-spool) | 로컬 저장, 쓰기 한도와 전송 저널 |
 | delivery | [velox-egress-guard](package-layout.md#velox-egress-guard) | 이벤트 형식과 전송 자격 검사 |
