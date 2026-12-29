@@ -1,7 +1,10 @@
 """One-way delay on a private bridge, outside both NTS endpoint queues."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import select
+import socket
 import statistics
 import subprocess
 import sys
@@ -34,9 +37,43 @@ def verify_delay(queues, rows, delay):
     recent = [row for row in rows if row and row["nts_authenticated"] and row["last_polls_received"]]
     store.require(recent, "no recent authenticated poll")
     observed = statistics.median(row["root_delay_ns"] for row in recent)
-    store.require(observed >= delay * 900_000, "delay absent from measured time path")
+    store.require(observed >= delay * 900_000,
+                  f"median root delay {observed} ns below 90% of {delay} ms")
     return dict(delayed_packets=queue["packets"], dropped_packets=queue["drops"],
                 median_root_delay_ns=observed)
+
+
+def forward_time_packets():
+    """Only relay opaque NTS datagrams between the two fixed private endpoints."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as front, \
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as back:
+        front.bind(("192.0.2.4", 123))
+        back.connect(("192.0.2.1", 123))
+        back.settimeout(1)
+        Path("/run/velox-time/relay-ready").touch()
+        while True:
+            ready, _, _ = select.select([sys.stdin, front], [], [])
+            if sys.stdin in ready:
+                return
+            request, peer = front.recvfrom(65535)
+            store.require(peer[0] == "192.0.2.2", "unexpected clock client")
+            back.send(request)
+            front.sendto(back.recv(65535), peer)
+
+
+@contextmanager
+def service(command, ready):
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as proc:
+        try:
+            replay.wait_for(lambda: proc.poll() is None and ready(), "private clock service")
+            yield proc
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=15)
+            finally:
+                replay.stop_daemon(proc)
+    store.require(proc.returncode == 0, "private clock service shutdown")
 
 
 def experiment(binary, out, delay, direction):
@@ -46,29 +83,24 @@ def experiment(binary, out, delay, direction):
     replay.run("ip", "link", "set", "fixture", "up")
     server = link("server", "192.0.2.1/24")
     client = link("client", "192.0.2.2/24")
+    relay = link("relay", "192.0.2.4/24")
     replay.run("ip", "-n", "velox-client", "address", "add", "192.0.2.3/32", "dev", "lo")
     # Match only UDP time packets. Leave both the NTS key exchange and the
     # loopback telemetry receiver outside the delayed class.
-    port, field = ("to-server", "dst_port") if direction == "request" else ("to-client", "src_port")
+    # A veth can preserve a timestamp taken before netem. Queue *before*
+    # the forwarding socket so a fresh datagram starts after the delay.
+    port = "to-relay"
+    field = "dst_port" if direction == "request" else "src_port"
     replay.run("tc", "qdisc", "add", "dev", port, "root", "handle", "1:", "prio",
             "bands", "3", "priomap", *(["0"] * 16))
     replay.run("tc", "qdisc", "add", "dev", port, "parent", "1:3", "handle", "30:",
             "netem", "delay", f"{delay}ms")
     replay.run("tc", "filter", "add", "dev", port, "protocol", "ip", "parent", "1:", "prio", "1",
             "flower", "ip_proto", "udp", field, "123", "classid", "1:3")
-    with subprocess.Popen(server, stdin=subprocess.PIPE) as proc:
-        try:
-            replay.wait_for(lambda: proc.poll() is None and Path("/run/upstream/chronyd.sock").is_socket(),
-                         "private clock startup")
-            result = json.loads(replay.run(*client, binary, out, str(delay), timeout=240))
-            store.require(proc.poll() is None, "time server stopped")
-        finally:
-            proc.stdin.close()
-            try:
-                proc.wait(timeout=15)
-            finally:
-                replay.stop_daemon(proc)
-    store.require(proc.returncode == 0, "time server shutdown")
+    with service(server, Path("/run/upstream/chronyd.sock").is_socket) as clock, \
+            service(relay, Path("/run/velox-time/relay-ready").exists) as hop:
+        result = json.loads(replay.run(*client, binary, out, str(delay), timeout=240))
+        store.require(clock.poll() is None and hop.poll() is None, "time path stopped")
     queues = json.loads(replay.run("tc", "-s", "-j", "qdisc", "show", "dev", port))
     rows = [json.loads(line)["evidence"] for line in (out / "samples.jsonl").read_bytes().splitlines()]
     result.update(scope="isolated bridge netem", direction=direction, **verify_delay(queues, rows, delay))
@@ -84,8 +116,10 @@ if __name__ == "__main__":
         store.require(os.path.ismount("/run/velox-full") and not replay.run("ip", "route", "show", "default"),
                       "use the namespace wrapper")
         if args == ["server"]:
-            with replay.upstream():
+            with replay.upstream(relay=True):
                 sys.stdin.buffer.read(1)
+        elif args == ["relay"]:
+            forward_time_packets()
         else:
             role, binary, saved, delay = args
             store.require(role == "client" and delay in ("5", "75"), "unexpected observation")

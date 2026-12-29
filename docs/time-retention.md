@@ -156,7 +156,7 @@ The wrapper creates private network, mount and PID namespaces. It mounts
 a private `/run` and a separate 96 KiB filesystem for the full-disk test.
 The default tests use only loopback. Addresses in `192.0.2.0/24` on
 that interface exercise the nonlocal Rust checks. The one-way delay test
-adds a private bridge and two virtual Ethernet pairs. Both chrony processes use
+adds a private bridge and three virtual Ethernet pairs. Both chrony processes use
 [`-x`](https://chrony-project.org/doc/4.8/chronyd.html) with system-clock
 control disabled. The wrapper drops clock control, network administration
 and mount privileges for both time endpoints. Only the isolated bridge
@@ -257,8 +257,8 @@ describes the loopback queue. Use the chrony reports for the observed delay.
 
 ### Delay one direction between the time endpoints
 
-To test path asymmetry, use a private bridge between two network
-namespaces. The Linux kernel must support bridges, veth pairs,
+To test path asymmetry, use a private bridge between the client, a UDP relay
+and the server in three network namespaces. The Linux kernel must support bridges, veth pairs,
 [PRIO](https://man7.org/linux/man-pages/man8/tc-prio.8.html),
 [flower](https://man7.org/linux/man-pages/man8/tc-flower.8.html) and
 netem. The setup process creates the namespaces under the private `/run`.
@@ -272,7 +272,10 @@ scripts/test-time-retention.sh ./replay-output-reply-high --delay-ms 75 reply
 ```
 
 Only the chosen direction of UDP time traffic crosses the delayed queue.
-The key exchange and local telemetry receiver stay outside it. A queue on
+NTS key exchange stays direct. The server advertises the relay address for
+time packets. The relay forwards each datagram unchanged to its fixed peer.
+Netem acts before the relay reads the datagram, so the receiving clock sees
+a fresh packet timestamp after the delay. Telemetry stays local. A queue on
 the endpoint itself can precede the [kernel transmit timestamp](https://docs.kernel.org/networking/timestamping.html).
 Check both the queue counters and the path the clock actually observed.
 Require delayed packets, zero queue drops and a median root delay of at

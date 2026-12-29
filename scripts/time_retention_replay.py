@@ -100,13 +100,13 @@ def daemon(name, config):
             stop_daemon(proc)
 
 
-def upstream():
+def upstream(*, relay=False):
     return daemon("upstream", """local stratum 2
 port 123
 allow 192.0.2.0/24
 ntsservercert /run/velox-time/clock.pem
 ntsserverkey /run/velox-time/clock.key
-""")
+""" + ("ntsntpserver 192.0.2.4\n" if relay else ""))
 
 
 def client(mode="nts"):
