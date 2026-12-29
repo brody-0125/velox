@@ -2,6 +2,12 @@ name: Scored replay interoperability
 on:
   pull_request:
     paths:
+      - 'canonical_model/signals.yaml'
+      - 'crates/runtime/velox-runtime/src/measurement.rs'
+      - 'crates/runtime/velox-runtime/src/measurement/**'
+      - 'crates/runtime/velox-runtime/src/catalog.rs'
+      - 'crates/runtime/velox-runtime/src/subscription.rs'
+      - 'crates/signals/velox-canonical-validate/src/quality.rs'
       - '.github/workflows/scored-replay.yml'
       - 'crates/runtime/velox-runtime/examples/scored_replay/**'
       - 'crates/runtime/velox-runtime/src/replay_rule.rs'
@@ -10,6 +16,8 @@ on:
       - 'scripts/scored_replay_evidence.py'
       - 'scripts/tests/test_scored_evidence.py'
       - 'tests/replay/**'
+      - 'tests/embedded/test_measurement_replay.py'
+      - 'tests/embedded/*.jsonl'
 permissions:
   contents: read
 concurrency:
@@ -26,15 +34,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 2961df527448c9982667fd88b65dba57df7f539b
-          path: receiver
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 95215843f76bb111ff4e7acbfd5b0b153fe1a5f3
-          path: fixtures
-          persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal
-      - run: bash scripts/check-scored-replay.sh receiver fixtures
+      - name: Score the merged receiver and verify a complete evidence bundle
+        run: |
+          bash scripts/check-scored-replay.sh . . tests/embedded/restart.jsonl "$RUNNER_TEMP/scored-run"
+          python3 scripts/scored_replay_evidence.py verify "$RUNNER_TEMP/scored-run"

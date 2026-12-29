@@ -1,4 +1,4 @@
-"""Reuse the receiver PR's host scenarios with the scored executable."""
+"""Reuse the receiver's host scenarios with the scored executable."""
 import importlib.util
 import sys
 import unittest
@@ -58,7 +58,7 @@ def main(binary, tests):
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Scored)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    if not result.wasSuccessful() or result.testsRun < 17 or result.skipped:
+    if not result.wasSuccessful() or result.testsRun < 19 or result.skipped:
         raise SystemExit(1)
 
 

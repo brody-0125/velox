@@ -10,7 +10,10 @@ An architecture decision record (ADR) explains a choice that future maintainers 
 | --- | --- | --- | --- |
 | [0006](0006-scored-evidence.md) | Complete a local scored replay independently of rule health | Proposed | [Verification](../replay-verification.md) |
 | [0001](0001-workspace-groups.md) | Group packages by responsibility and preserve Cargo identities | Accepted, recorded retrospectively | [PR #72](https://github.com/brody-0125/velox/pull/72) |
+| [0002](0002-measurement.md) | Preserve measurement evidence through finite replay | Accepted for P0 | [Contract](../measurement-replay.md) |
 | [0003](0003-sampling.md) | Share sampling in metrics-ns | Proposed | [Compatibility test](../../crates/observability/velox-metrics-exporter/tests/sampling.rs) |
+| [0004](0004-ingestion-quality.md) | Share numeric ingestion rules | Proposed | [Signal boundary cases](../design/signals.md#boundary-example) |
+| [0005](0005-spool-writer.md) | Run HTTP journal operations on a bounded writer | Proposed | [Writer checks](https://github.com/brody-0125/velox/actions/runs/52477883705) |
 
 ## When to write one
 

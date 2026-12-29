@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run against separate read-only checkouts until the receiver and fixtures land.
+# CI passes the event checkout for both the receiver and the embedded fixtures.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 quality=${1:?measurement checkout}
