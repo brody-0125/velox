@@ -1,4 +1,4 @@
-use super::{checked_metadata,check_directory, SpoolClass, WriteFailure};
+use super::{check_directory, checked_metadata, SpoolClass, WriteFailure};
 use std::{
     fs, io,
     path::Path,
@@ -53,15 +53,20 @@ impl WriteBudget {
         class: SpoolClass,
         bytes: u64,
     ) -> Result<(), WriteFailure> {
-        let usage = scan_usage(dir, class,true).map_err(|error| WriteFailure {
+        let usage = scan_usage(dir, class, Scan::Budget).map_err(|error| WriteFailure {
             error,
             committed: false,
             disallow_fallback: true,
         })?;
-        self.admit_counted(class,bytes,usage.resident)
+        self.admit_counted(class, bytes, usage.resident)
     }
 
-    pub(super) fn admit_counted(&mut self,class:SpoolClass,bytes:u64,resident:u64)->Result<(),WriteFailure>{
+    pub(super) fn admit_counted(
+        &mut self,
+        class: SpoolClass,
+        bytes: u64,
+        resident: u64,
+    ) -> Result<(), WriteFailure> {
         if resident
             .checked_add(bytes)
             .is_none_or(|v| v > self.limits.class_bytes[class as usize])
@@ -116,33 +121,58 @@ pub(super) struct Usage {
     pub(super) resident: u64,
 }
 
+pub(super) enum Scan {
+    Budget,
+    Stage { with_budget: bool },
+}
+
+fn counted_len(meta:fs::Metadata, private:bool)->io::Result<u64>{
+    if private {
+        return Ok(checked_metadata(meta)?.len());
+    }
+    // Temporary files count toward the byte budget even when they could
+    // never be published. They still have to be regular files.
+    if !meta.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid pending spool entry"));
+    }
+    Ok(meta.len())
+}
+
 /// A fresh snapshot for one admission. Do not retain it across lock releases.
 /// Directory-entry metadata does not follow symbolic links. No global index
 /// can outlive a failed replacement, process restart or another queue's write.
-pub(super) fn scan_usage(dir:&Path,class:SpoolClass,include_budget:bool)->io::Result<Usage>{
+pub(super) fn scan_usage(dir: &Path, class: SpoolClass, mode: Scan) -> io::Result<Usage> {
+    let include_budget = !matches!(mode, Scan::Stage { with_budget: false });
     check_directory(dir)?;
-    let journal=super::delivery::prefix(class);
-    let segment=format!("{}.",class.file_name());
-    let pending=pending_prefix(class);
-    let mut usage=Usage::default();
-    for entry in fs::read_dir(dir)?{
-        let entry=entry?;
-        let raw=entry.file_name();
-        let name=raw.as_encoded_bytes();
-        if name.starts_with(journal.as_bytes()){
-            let len=checked_metadata(entry.metadata()?)?.len();
-            usage.slots+=1;
-            usage.journal=checked_sum(usage.journal,len)?;
-        }else if include_budget {
-            if name.starts_with(segment.as_bytes()) || name.starts_with(pending.as_bytes()){
-                let len=checked_metadata(entry.metadata()?)?.len();
-                usage.resident=checked_sum(usage.resident,len)?;
-            }else if name.starts_with(b".pending-") && !SpoolClass::ALL.iter().any(|c| name.starts_with(pending_prefix(*c).as_bytes())){
-                return Err(io::Error::new(io::ErrorKind::InvalidData,"unclassified pending spool entry"));
+    let journal = super::delivery::prefix(class);
+    let segment = format!("{}.", class.file_name());
+    let pending = pending_prefix(class);
+    let mut usage = Usage::default();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let raw = entry.file_name();
+        let name = raw.as_encoded_bytes();
+        if name.starts_with(journal.as_bytes()) {
+            let len = counted_len(entry.metadata()?,matches!(mode, Scan::Stage{..}))?;
+            usage.slots += 1;
+            usage.journal = checked_sum(usage.journal, len)?;
+        } else if include_budget {
+            if name.starts_with(segment.as_bytes()) || name.starts_with(pending.as_bytes()) {
+                let len = counted_len(entry.metadata()?,name.starts_with(segment.as_bytes()))?;
+                usage.resident = checked_sum(usage.resident, len)?;
+            } else if name.starts_with(b".pending-")
+                && !SpoolClass::ALL
+                    .iter()
+                    .any(|c| name.starts_with(pending_prefix(*c).as_bytes()))
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unclassified pending spool entry",
+                ));
             }
         }
     }
-    usage.resident=checked_sum(usage.resident,usage.journal)?;
+    usage.resident = checked_sum(usage.resident, usage.journal)?;
     Ok(usage)
 }
 

@@ -301,50 +301,84 @@ fn reopening_shared_storage_never_grants_audit_or_delivery_authority() {
 #[test]
 fn counted_admission_includes_pending_segments_and_external_changes() {
     use std::os::unix::fs::OpenOptionsExt;
-    let rig=Rig::new();
-    let mut q=rig.queue();
-    let out=[json!({"key":"s","event":0})];
-    q.stage_http(MediumWindow,&out,b"url",b"body").unwrap().unwrap();
-    let ledger=q.delivery_ledger(MediumWindow).unwrap();
-    let first=fs::metadata(&ledger[0].path).unwrap().len();
-    let dir=rig.0.join("store");
-    let mut q=q.with_write_limits(SpoolWriteLimits{
-        class_bytes:[first*2+9;6],max_attempt_bytes:65536,window:std::time::Duration::from_secs(60)
-    }).unwrap();
-    let add=|name:&str|fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(dir.join(name)).unwrap().set_len(5).unwrap();
+    let rig = Rig::new();
+    let mut q = rig.queue();
+    let out = [json!({"key":"s","event":0})];
+    q.stage_http(MediumWindow, &out, b"url", b"body")
+        .unwrap()
+        .unwrap();
+    let ledger = q.delivery_ledger(MediumWindow).unwrap();
+    let first = fs::metadata(&ledger[0].path).unwrap().len();
+    let dir = rig.0.join("store");
+    let mut q = q
+        .with_write_limits(SpoolWriteLimits {
+            class_bytes: [first * 2 + 9; 6],
+            max_attempt_bytes: 65536,
+            window: std::time::Duration::from_secs(60),
+        })
+        .unwrap();
+    let add = |name: &str| {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.join(name))
+            .unwrap()
+            .set_len(5)
+            .unwrap()
+    };
     add("medium_window.ndjson.000");
     add(".pending-medium_window.ndjson.test");
     add(".pending-security_audit.ndjson.other");
-    let next=[json!({"key":"s","event":1})];
-    assert!(matches!(q.stage_http(MediumWindow,&next,b"url",b"body"),Err(e) if e.kind()==io::ErrorKind::StorageFull));
-    assert_eq!(q.delivery_ledger(MediumWindow).unwrap(),ledger);
-    assert_eq!(q.write_stats().unwrap().attempted_bytes,0);
+    let next = [json!({"key":"s","event":1})];
+    assert!(
+        matches!(q.stage_http(MediumWindow,&next,b"url",b"body"),Err(e) if e.kind()==io::ErrorKind::StorageFull)
+    );
+    assert_eq!(q.delivery_ledger(MediumWindow).unwrap(), ledger);
+    assert_eq!(q.write_stats().unwrap().attempted_bytes, 0);
     fs::remove_file(dir.join(".pending-medium_window.ndjson.test")).unwrap();
-    q.stage_http(MediumWindow,&next,b"url",b"body").unwrap().unwrap();
-    assert_eq!(q.write_stats().unwrap().attempted_bytes,first);
-    assert_eq!(rig.queue().delivery_ledger(MediumWindow).unwrap().len(),2);
+    q.stage_http(MediumWindow, &next, b"url", b"body")
+        .unwrap()
+        .unwrap();
+    assert_eq!(q.write_stats().unwrap().attempted_bytes, first);
+    assert_eq!(rig.queue().delivery_ledger(MediumWindow).unwrap().len(), 2);
 }
 
 #[cfg(unix)]
 #[test]
 fn admission_rechecks_links_permissions_and_unknown_pending_files() {
-    use std::os::unix::fs::{symlink,PermissionsExt};
-    let rig=Rig::new();
-    let mut q=rig.queue().with_write_limits(SpoolWriteLimits{
-        class_bytes:[65536;6],max_attempt_bytes:65536,window:std::time::Duration::from_secs(60)
-    }).unwrap();
-    q.stage_http(MediumWindow,&events(),b"url",b"wire").unwrap().unwrap();
-    let record=q.delivery_ledger(MediumWindow).unwrap().pop().unwrap();
-    let dir=rig.0.join("store");
-    let next=[json!({"key":"s","event":20})];
-    let reject=|q:&mut Queue|assert!(q.stage_http(MediumWindow,&next,b"url",b"wire").is_err());
-    let tmp=dir.join(".pending-unknown");
-    fs::write(&tmp,[]).unwrap(); reject(&mut q); fs::remove_file(tmp).unwrap();
-    let link=dir.join(".http-v1-medium_window.ndjson-alias");
-    symlink(&record.path,&link).unwrap();reject(&mut q); fs::remove_file(&link).unwrap();
-    fs::hard_link(&record.path,&link).unwrap();reject(&mut q); fs::remove_file(link).unwrap();
-    fs::set_permissions(&record.path,fs::Permissions::from_mode(0o644)).unwrap();reject(&mut q);
-    fs::set_permissions(&record.path,fs::Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(rig.queue().delivery_ledger(MediumWindow).unwrap(),[record]);
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let rig = Rig::new();
+    let mut q = rig
+        .queue()
+        .with_write_limits(SpoolWriteLimits {
+            class_bytes: [65536; 6],
+            max_attempt_bytes: 65536,
+            window: std::time::Duration::from_secs(60),
+        })
+        .unwrap();
+    q.stage_http(MediumWindow, &events(), b"url", b"wire")
+        .unwrap()
+        .unwrap();
+    let record = q.delivery_ledger(MediumWindow).unwrap().pop().unwrap();
+    let dir = rig.0.join("store");
+    let next = [json!({"key":"s","event":20})];
+    let reject =
+        |q: &mut Queue| assert!(q.stage_http(MediumWindow, &next, b"url", b"wire").is_err());
+    let tmp = dir.join(".pending-unknown");
+    fs::write(&tmp, []).unwrap();
+    reject(&mut q);
+    fs::remove_file(tmp).unwrap();
+    let link = dir.join(".http-v1-medium_window.ndjson-alias");
+    symlink(&record.path, &link).unwrap();
+    reject(&mut q);
+    fs::remove_file(&link).unwrap();
+    fs::hard_link(&record.path, &link).unwrap();
+    reject(&mut q);
+    fs::remove_file(link).unwrap();
+    fs::set_permissions(&record.path, fs::Permissions::from_mode(0o644)).unwrap();
+    reject(&mut q);
+    fs::set_permissions(&record.path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(rig.queue().delivery_ledger(MediumWindow).unwrap(), [record]);
     assert!(!rig.0.join("volatile").exists());
 }

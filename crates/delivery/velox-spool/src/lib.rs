@@ -145,7 +145,7 @@ fn checked_file(path: &Path) -> io::Result<fs::Metadata> {
     checked_metadata(path.symlink_metadata()?)
 }
 
-fn checked_metadata(meta:fs::Metadata)->io::Result<fs::Metadata>{
+fn checked_metadata(meta: fs::Metadata) -> io::Result<fs::Metadata> {
     if !meta.is_file() {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -303,11 +303,18 @@ impl PersistentTelemetryQueue {
         if let Some(budget) = &mut self.budget {
             budget.admit(dir, class, bytes.len() as u64)?;
         }
-        self.replace_admitted(class,dir,target,bytes,durable)
+        self.replace_admitted(class, dir, target, bytes, durable)
     }
 
     // Call only after checking any enabled budget under the same directory lock.
-    fn replace_admitted(&mut self,class:SpoolClass,dir:&Path,target:&Path,bytes:&[u8],durable:bool)->Result<(),WriteFailure>{
+    fn replace_admitted(
+        &mut self,
+        class: SpoolClass,
+        dir: &Path,
+        target: &Path,
+        bytes: &[u8],
+        durable: bool,
+    ) -> Result<(), WriteFailure> {
         let result = (self.replace)(class, dir, target, bytes, durable);
         if let (Err(_), Some(budget)) = (&result, &mut self.budget) {
             budget.stats.write_failures = budget.stats.write_failures.saturating_add(1);

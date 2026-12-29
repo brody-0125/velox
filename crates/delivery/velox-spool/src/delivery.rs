@@ -165,8 +165,11 @@ impl PersistentTelemetryQueue {
                 Err(e) => return Err(e),
             }
         }
-        let usage=write_budget::scan_usage(&dir,class,self.budget.is_some())?;
-        let total=usage.journal.checked_add(bytes.len() as u64).ok_or_else(no_space)?;
+        let usage = write_budget::scan_usage(&dir, class, write_budget::Scan::Stage{with_budget:self.budget.is_some()})?;
+        let total = usage
+            .journal
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(no_space)?;
         let capacity = self
             .policy
             .max_file_bytes
@@ -174,10 +177,12 @@ impl PersistentTelemetryQueue {
         if usage.slots >= MAX_ENTRIES || total > capacity {
             return Err(no_space());
         }
-        if let Some(budget)=&mut self.budget{
-            budget.admit_counted(class,bytes.len() as u64,usage.resident).map_err(|failure|failure.error)?;
+        if let Some(budget) = &mut self.budget {
+            budget
+                .admit_counted(class, bytes.len() as u64, usage.resident)
+                .map_err(|failure| failure.error)?;
         }
-        let path = dir.join(format!("{}{}",prefix(class), binding.delivery_id));
+        let path = dir.join(format!("{}{}", prefix(class), binding.delivery_id));
         if let Err(failure) = self.replace_admitted(class, &dir, &path, &bytes, true) {
             if failure.committed || failure.disallow_fallback {
                 return Err(failure.error);
