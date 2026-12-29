@@ -11,7 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::path::PathBuf::from(
         std::env::args_os()
             .nth(1)
-            .ok_or("usage: build_lab_aot NEW_DIRECTORY")?,
+            .ok_or("usage: build_replay_aot NEW_DIRECTORY")?,
     );
     std::fs::create_dir(&dir)?;
     let wasm = wat::parse_str(include_str!(

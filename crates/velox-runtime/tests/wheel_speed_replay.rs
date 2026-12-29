@@ -13,12 +13,12 @@ use velox_shm_ipc::{PosixSpmrMapping, TracedCanonicalFrame};
 const MODEL: &str = include_str!("../../../canonical_model/signals.yaml");
 const REPLAY: &str = include_str!("../../../examples/replay-wheel-speeds.jsonl");
 
-struct Lab {
+struct Rig {
     dir: PathBuf,
     ring: String,
 }
 
-impl Lab {
+impl Rig {
     fn new() -> Self {
         let suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -72,7 +72,7 @@ impl Lab {
     }
 }
 
-impl Drop for Lab {
+impl Drop for Rig {
     fn drop(&mut self) {
         let _ = PosixSpmrMapping::unlink_after_shutdown(&self.ring);
         let _ = fs::remove_dir_all(&self.dir);
@@ -81,8 +81,8 @@ impl Drop for Lab {
 
 #[test]
 fn new_wheel_corners_remain_distinct_in_real_offline_replay() {
-    let lab = Lab::new();
-    let out = lab.collect(REPLAY);
+    let rig = Rig::new();
+    let out = rig.collect(REPLAY);
     assert!(
         out.status.success(),
         "{}",
@@ -91,7 +91,7 @@ fn new_wheel_corners_remain_distinct_in_real_offline_replay() {
     let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(receipt["mode"], "offline_replay");
     assert_eq!(receipt["published"], 8);
-    let observed = lab.diagnostics();
+    let observed = rig.diagnostics();
     assert_eq!(observed.len(), 8);
     let expected = [
         (106, "wheel_speed_fr_mps", "OK", Some(8.0)),
@@ -121,17 +121,17 @@ fn replay_rejects_null_and_missing_without_publishing_the_valid_prefix() {
         r#"{"signal_id":106,"quality":0}"#,
         r#"{"signal_id":106,"value":false,"quality":0}"#,
     ] {
-        let lab = Lab::new();
+        let rig = Rig::new();
         let valid = REPLAY.lines().next().unwrap();
-        let out = lab.collect(&format!("{valid}\n{row}\n"));
+        let out = rig.collect(&format!("{valid}\n{row}\n"));
         assert!(!out.status.success());
         assert!(out.stdout.is_empty());
-        assert!(PosixSpmrMapping::open_producer(&lab.ring).is_err());
+        assert!(PosixSpmrMapping::open_producer(&rig.ring).is_err());
     }
 }
 
 #[test]
-fn lab_age_and_range_limits_are_inclusive() {
+fn replay_age_and_range_limits_are_inclusive() {
     let c = Catalog::load(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../canonical_model/signals.yaml"),
     )

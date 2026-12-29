@@ -1,4 +1,4 @@
-//! Native Zenoh-pico observation transport for a local lab. A default build
+//! Native Zenoh-pico observation transport for a local runtime. A default build
 //! never reports success without native transport. Non-loopback production
 //! uplink needs a separate authenticated transport configuration.
 use std::{io, net::SocketAddrV4, str::FromStr};
@@ -265,7 +265,7 @@ impl Session {
     }
 }
 
-/// Decode the bounded VZB1 laboratory wire representation. The caller
+/// Decode the bounded VZB1 wire representation. The caller
 /// supplies the expected dictionary identity from its own configuration;
 /// the wire header is not authentication or an end-to-end content signature.
 pub fn decode_wire_batch(

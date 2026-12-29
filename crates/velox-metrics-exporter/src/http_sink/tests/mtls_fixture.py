@@ -59,7 +59,7 @@ os.umask(0o077)
 with tempfile.TemporaryDirectory(prefix="velox-mtls-") as tmp:
     root = Path(tmp)
     openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-            "-nodes", "-days", "1", "-subj", "/CN=lab-fixture", "-keyout", "ca.key",
+            "-nodes", "-days", "1", "-subj", "/CN=test-fixture", "-keyout", "ca.key",
             "-addext", "basicConstraints=critical,CA:TRUE", "-out", "ca.pem")
     issue("listener", "serverAuth")
     issue("sender", "clientAuth")

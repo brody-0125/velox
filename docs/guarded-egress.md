@@ -1,6 +1,6 @@
 # Guarded telemetry and receipt policy
 
-This contract applies to the synthetic lab. A local record, permission to
+This contract applies to the synthetic replay. A local record, permission to
 send, acceptance by a library and an HTTP receipt answer different questions.
 None establishes durable downstream storage.
 
@@ -61,7 +61,7 @@ claimed role is not proof of origin.
 ### EG-03 and EG-04. Local retention and offload
 
 A scrubbed record with `time.time_trusted=false` and no exposed UTC can
-be staged in the lab. It must not pass the remote plaintext check, the
+be staged in the runtime. It must not pass the remote plaintext check, the
 forwarding handler, native offload or the HTTP exporter. Trust belongs
 to the original observation. A compressed batch is eligible only if all
 its records are eligible. Do not relabel a local observation to retry it.
@@ -92,7 +92,7 @@ checked events, never from an unrelated compressed payload.
 
 ### EG-05. Interpreting the response
 
-The lab requires a single JSON content type, HTTP 200, and a JSON object
+The runtime requires a single JSON content type, HTTP 200, and a JSON object
 within 64 KiB with unique member names. The custom gateway must return
 the same trace receipt as the standard JSON endpoint.
 
@@ -102,7 +102,7 @@ the same trace receipt as the standard JSON endpoint.
 | `partialSuccess` with a nonempty warning and zero rejected spans | Accepted with a warning. A protobuf encoder may omit the default zero. |
 | Positive rejected count, malformed receipt, unexpected status or transport error | No full acceptance. Persist the checked events as `delivery-unknown`. |
 
-The count can be a JSON integer or a decimal string. The lab rejects
+The count can be a JSON integer or a decimal string. The runtime rejects
 snake-case spellings of known receipt fields and ignores other extension
 fields. The exporter never
 includes server-supplied text in spool records or denial reasons. An I/O

@@ -17,7 +17,7 @@ class TraceTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.inventory = json.loads(
-            (SCRIPTS.parent / "release/examples/lab-requirements.json").read_text()
+            (SCRIPTS.parent / "release/examples/runtime-requirements.json").read_text()
         )
         for row in self.inventory["rows"]:
             for ref in row["implementation_refs"]:
@@ -30,17 +30,17 @@ class TraceTests(unittest.TestCase):
                  "-c", "commit.gpgsign=false", "commit", "-qm", "synthetic test")
         self.sha = self.git("rev-parse", "HEAD").stdout.strip()
         self.report = {
-            "scope": "public-safe synthetic lab only",
+            "scope": "public-safe synthetic replay only",
             "release_decision": "HOLD",
             "checkout": {"status": "PASS", "sha": self.sha, "event": "pull_request"},
             "mode": "smoke", "selected_stages": ["synthetic_canary"],
-            "lab_contract_coverage": {"schema_version": 2, "rows": []},
+            "runtime_contract_coverage": {"schema_version": 2, "rows": []},
         }
         states = ["PASS", "SKIPPED", "SKIPPED", "SKIPPED", "EXTERNAL_REVIEW", "NOT_SUPPORTED"]
         for i, ((key, (stage, _)), state) in enumerate(zip(trace.CHECKS.items(), states)):
             self.report[stage] = ({"status": "PASS"} if state == "PASS" else
                                   {"status": "NOT_RUN", "state": state})
-            self.report["lab_contract_coverage"]["rows"].append({
+            self.report["runtime_contract_coverage"]["rows"].append({
                 "id": key, "evidence": stage, "status": state, "reason": "fixture only",
                 "committed_refs": list(self.inventory["rows"][i]["implementation_refs"]),
             })
@@ -92,7 +92,7 @@ class TraceTests(unittest.TestCase):
         for i, status, outcome in [(1, "COLLECTED", "PASS"),
                                    (2, "FINDINGS", "EXTERNAL_REVIEW"),
                                    (3, "MEASURED", "PARTIAL")]:
-            row = self.report["lab_contract_coverage"]["rows"][i]
+            row = self.report["runtime_contract_coverage"]["rows"][i]
             row["status"] = outcome
             self.report[row["evidence"]] = {"status": status}
         matrix = self.build()
@@ -100,7 +100,7 @@ class TraceTests(unittest.TestCase):
                          ["implemented", "implemented", "external_review_required", "partially_covered"])
 
     def test_unexecuted_cannot_be_pass(self):
-        self.report["lab_contract_coverage"]["rows"][1]["status"] = "PASS"
+        self.report["runtime_contract_coverage"]["rows"][1]["status"] = "PASS"
         with self.assertRaisesRegex(ValueError, "state transition"):
             self.build()
 
@@ -122,7 +122,7 @@ class TraceTests(unittest.TestCase):
         duplicate["rows"].append(duplicate["rows"][0])
         with self.assertRaisesRegex(ValueError, "duplicate requirement"):
             self.build(inventory=duplicate)
-        rows = self.report["lab_contract_coverage"]["rows"]
+        rows = self.report["runtime_contract_coverage"]["rows"]
         rows.append(rows[0])
         with self.assertRaisesRegex(ValueError, "duplicate evidence"):
             self.build()
@@ -133,7 +133,7 @@ class TraceTests(unittest.TestCase):
             self.build()
 
     def test_missing_committed_evidence_ref(self):
-        self.report["lab_contract_coverage"]["rows"][0]["committed_refs"] = ["missing.py"]
+        self.report["runtime_contract_coverage"]["rows"][0]["committed_refs"] = ["missing.py"]
         with self.assertRaisesRegex(ValueError, "Reference not present"):
             self.build()
 
@@ -143,7 +143,7 @@ class TraceTests(unittest.TestCase):
             self.build()
 
     def test_repeated_committed_evidence_reference(self):
-        row = self.report["lab_contract_coverage"]["rows"][3]
+        row = self.report["runtime_contract_coverage"]["rows"][3]
         row["committed_refs"].append(row["committed_refs"][0])
         self.assertEqual(self.build()["rows"][3]["status"], "unverified")
 
@@ -154,20 +154,20 @@ class TraceTests(unittest.TestCase):
             self.build()
 
     def test_coverage_schema_must_be_v2(self):
-        self.report["lab_contract_coverage"]["schema_version"] = 1
+        self.report["runtime_contract_coverage"]["schema_version"] = 1
         with self.assertRaisesRegex(ValueError, "Unsupported coverage format"):
             self.build()
 
     def test_missing_evidence_row(self):
-        self.report["lab_contract_coverage"]["rows"].pop()
+        self.report["runtime_contract_coverage"]["rows"].pop()
         with self.assertRaisesRegex(ValueError, "Missing evidence rows"):
             self.build()
 
     def test_external_and_outside_rows_cannot_claim_local_evidence(self):
         for i in (6, 7):
             changed = copy.deepcopy(self.inventory)
-            changed["rows"][i]["evidence_ref"] = "LAB-EV-001"
-            with self.assertRaisesRegex(ValueError, "external references|Outside-lab row"):
+            changed["rows"][i]["evidence_ref"] = "VELOX-EV-001"
+            with self.assertRaisesRegex(ValueError, "external references|Out-of-scope row"):
                 self.build(inventory=changed)
 
     def test_cli_outputs_both_formats(self):
@@ -184,7 +184,7 @@ class TraceTests(unittest.TestCase):
                 self.assertEqual(json.loads(result.stdout)["source_revision"], self.sha)
                 self.assertEqual(json.loads(result.stdout)["evidence_archive_ref"], "fixture run #1")
             else:
-                self.assertIn("LAB-REQ-001", result.stdout)
+                self.assertIn("VELOX-REQ-001", result.stdout)
                 self.assertIn("fixture run #1", result.stdout)
 
 
@@ -195,7 +195,7 @@ class CommittedInventoryTests(unittest.TestCase):
             self.skipTest("standalone file fixture, not a repository checkout")
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
                              capture_output=True, text=True).stdout.strip()
-        inventory = trace.load(root / "release/examples/lab-requirements.json")
+        inventory = trace.load(root / "release/examples/runtime-requirements.json")
         result = trace.build(inventory, None, sha, root)
         self.assertEqual(result["source_revision"], sha)
         self.assertTrue(all(row["status"] != "implemented" for row in result["rows"]))

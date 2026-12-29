@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Installed local lab entrypoint: one process namespace, independent consumers.
+# Installed local runtime entrypoint: one process namespace, independent consumers.
 set -euo pipefail
 umask 077
-if [[ $# != 1 ]]; then echo "usage: velox-lab NEW_OUTPUT_DIRECTORY" >&2; exit 2; fi
+if [[ $# != 1 ]]; then echo "usage: velox-runtime NEW_OUTPUT_DIRECTORY" >&2; exit 2; fi
 root=/opt/velox
-(cd "$root/fixture" && sha256sum --check --strict --status "$root/lab-aot.sha256")
+(cd "$root/fixture" && sha256sum --check --strict --status "$root/replay-aot.sha256")
 mkdir "$1"
 out="$(cd "$1" && pwd)"
 nonce="$(date +%s)$$"

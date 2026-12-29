@@ -26,12 +26,12 @@ STAGE_CHECKS = {
     "sbom": "The collector does not produce a software bill of materials tied to a built image or binary.",
 }
 CONTRACT_CHECKS = {
-    "LAB-EV-001": "The complete fixture must return ELIGIBLE_FOR_REVIEW; the incomplete fixture must return HOLD. Both leave the matrix unchanged.",
-    "LAB-EV-002": "The package inventory must match the event commit's lockfile digest. It does not establish which components ship in a binary or image.",
-    "LAB-EV-003": "The scan reports vulnerabilities and advisory warnings for the locked versions. Findings require review; a collection error means no usable scan.",
-    "LAB-EV-004": "The full run observes the ring and dictionary locally. PARTIAL here limits the scope to a host; it does not mean the successful run missed data.",
-    "LAB-EV-005": "Target tests, including HIL, are reviewed outside this hosted workflow. An example report is a template, not a hardware result.",
-    "LAB-EV-006": "Product component inventory is unimplemented here. A lockfile inventory does not qualify as an SBOM for a built product.",
+    "VELOX-EV-001": "The complete fixture must return ELIGIBLE_FOR_REVIEW; the incomplete fixture must return HOLD. Both leave the matrix unchanged.",
+    "VELOX-EV-002": "The package inventory must match the event commit's lockfile digest. It does not establish which components ship in a binary or image.",
+    "VELOX-EV-003": "The scan reports vulnerabilities and advisory warnings for the locked versions. Findings require review; a collection error means no usable scan.",
+    "VELOX-EV-004": "The full run observes the ring and dictionary locally. PARTIAL here limits the scope to a host; it does not mean the successful run missed data.",
+    "VELOX-EV-005": "Target tests, including HIL, are reviewed outside this hosted workflow. An example report is a template, not a hardware result.",
+    "VELOX-EV-006": "Product component inventory is unimplemented here. A lockfile inventory does not qualify as an SBOM for a built product.",
 }
 RING_CHECKS = {
     "frame_construction_only": "Construct one frame without pushing or reading the ring. This isolates the cost of frame creation.",
@@ -297,7 +297,7 @@ def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha)
     para("Interpretation",
          "AS-IS is an earlier successful trusted main run of the same evidence mode. TO-BE is what this run observed; it is not a forecast.",
          "The baseline lookup considers earlier successful main runs of the same mode. If the verified artifact is missing or unavailable, the current evidence is shown without a baseline.",
-         "A completed lab measurement or a passing contract is not release authorization.")
+         "A completed local measurement or a passing contract is not release authorization.")
     provenance = []
     for label, prior, current in (
         ("Run", run_id, os.environ.get("GITHUB_RUN_ID")),
@@ -337,10 +337,16 @@ def compose(coverage, inventory, bench, baseline, baseline_reason, expected_sha)
     ))
 
     def rows(doc):
-        return [mapping(item) for item in sequence(mapping(doc.get("lab_contract_coverage")).get("rows"), 40)]
+        contracts = doc.get("runtime_contract_coverage", doc.get("lab_contract_coverage"))
+        for entry in sequence(mapping(contracts).get("rows"), 40):
+            item = mapping(entry)
+            key = item.get("id")
+            if isinstance(key, str) and key.startswith("LAB-EV-"):
+                item = {**item, "id": "VELOX-EV-" + key[7:]}
+            yield item
 
     old_rows = {display(item.get("id")): display(item.get("status")) for item in rows(old)}
-    table("Lab specification coverage", ("Contract", "Purpose", "AS-IS status", "TO-BE status", "Reason", "Committed evidence"),
+    table("Runtime specification coverage", ("Contract", "Purpose", "AS-IS status", "TO-BE status", "Reason", "Committed evidence"),
           [(display(item.get("id")), CONTRACT_CHECKS.get(display(item.get("id")), display(item.get("purpose"))),
             old_rows.get(display(item.get("id")), "Not observed"),
             display(item.get("status")), display(item.get("reason")),

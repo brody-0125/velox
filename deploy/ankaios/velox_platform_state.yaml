@@ -1,17 +1,17 @@
-# Local finite lab profile. Build localhost/velox-lab:0.1.0 first.
+# Local finite replay profile. Build localhost/velox-runtime:0.1.0 first.
 # A single container preserves the shared POSIX namespace for its subprocesses.
 apiVersion: v1
 workloads:
-  velox_offline_lab:
-    agent: local_lab
+  velox_offline_replay:
+    agent: local_runtime
     runtime: podman
     restartPolicy: NEVER
     runtimeConfig: |
-      image: localhost/velox-lab:0.1.0
+      image: localhost/velox-runtime:0.1.0
       commandOptions:
         - "--read-only"
         - "--network=none"
         - "--cap-drop=ALL"
         - "--security-opt=no-new-privileges"
-        - "--volume=velox-lab-data:/data:U"
+        - "--volume=velox-runtime-data:/data:U"
       commandArgs: ["/data/run"]

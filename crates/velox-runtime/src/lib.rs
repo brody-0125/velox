@@ -1,4 +1,4 @@
-//! Finite, offline observation runtime for a Linux lab. No vehicle bus writer,
+//! Finite, offline observation runtime for Linux. No vehicle bus writer,
 //! control API, or production update installer is part of this crate.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -45,7 +45,7 @@ pub struct Catalog {
 }
 impl Catalog {
     pub fn load(path: &Path) -> io::Result<Self> {
-        Self::from_yaml(&velox_canonical_validate::read_lab_yaml(path)?)
+        Self::from_yaml(&velox_canonical_validate::read_config_yaml(path)?)
     }
     pub fn from_yaml(yaml: &str) -> io::Result<Self> {
         let doc = velox_canonical_validate::validate_yaml(yaml).map_err(io_error)?;

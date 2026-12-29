@@ -11,13 +11,16 @@ import tempfile
 
 from image_build import BINARIES, INPUTS, canonical, sha, source_hash
 from image_sbom import REVISION, SHA256, document
-from verify_lab_outputs import verify as verify_replay
+from verify_replay_outputs import verify as verify_replay
 
-NAMES = ("lab-build.json", "velox.spdx.json", "replay.json")
+NAMES = ("runtime-build.json", "velox.spdx.json", "replay.json")
+LEGACY_NAMES = ("lab-build.json", *NAMES[1:])
+LEGACY_TYPE = "https://github.com/brody-0125/velox/attestations/lab-image/v1"
+LEGACY_PINS = "/opt/velox/lab-aot.sha256"
 FILE_LIMIT = 16 * 1024 * 1024
-TYPE = "https://github.com/brody-0125/velox/attestations/lab-image/v1"
-PIN_FILE = "deploy/container/lab-aot.sha256"
-IMAGE_PINS = "/opt/velox/lab-aot.sha256"
+TYPE = "https://github.com/brody-0125/velox/attestations/runtime-image/v1"
+PIN_FILE = "deploy/container/replay-aot.sha256"
+IMAGE_PINS = "/opt/velox/replay-aot.sha256"
 FIXTURE = "/opt/velox/fixture/"
 FIXTURE_NAMES = ("test-only.cwasm", "test-only.manifest.json", "test-only.pub", "test-only.sig")
 
@@ -58,16 +61,16 @@ def fixture_pins(raw):
     return {FIXTURE + name: digest for name, digest in pins.items()}
 
 
-def check_fixture_inventory(sbom, raw):
+def check_fixture_inventory(sbom, raw, *, legacy=False):
     """Compare against checkout pins even for a correctly signed inventory."""
-    expected = {**fixture_pins(raw), IMAGE_PINS: sha(raw)}
+    expected = {**fixture_pins(raw), (LEGACY_PINS if legacy else IMAGE_PINS): sha(raw)}
     seen = set()
     for entry in sbom["files"]:
         name = entry["fileName"]
         if not name.startswith("./") or any(part in ("", ".", "..") for part in name[2:].split("/")):
             raise ValueError("unexpected image filename")
         path = name[1:]
-        if path.startswith(FIXTURE) or path == IMAGE_PINS:
+        if path.startswith(FIXTURE) or path in (IMAGE_PINS, LEGACY_PINS):
             digests = [c["checksumValue"] for c in entry["checksums"] if c["algorithm"] == "SHA256"]
             if path not in expected or path in seen or digests != [expected[path]]:
                 raise ValueError("fixture inventory differs from checkout")
@@ -107,11 +110,11 @@ def inventory(container, source, revision, digest, created):
             path = f"/usr/local/bin/{name}"
             files[path] = container_file(container, path, 128 * 1024 * 1024)
     for path in ("canonical_model/signals.yaml", "adapters/vss/canonical_to_vss.yaml",
-                 "examples/replay.jsonl", "deploy/container/run-aot-lab.sh"):
-        dst = "/usr/local/bin/velox-lab" if path.endswith(".sh") else "/opt/velox/" + path
+                 "examples/replay.jsonl", "deploy/container/run-aot-replay.sh"):
+        dst = "/usr/local/bin/velox-runtime" if path.endswith(".sh") else "/opt/velox/" + path
         files[dst] = container_file(container, dst)
         if files[dst] != source[path]:
-            raise ValueError("packaged lab input does not match checkout")
+            raise ValueError("packaged runtime input does not match checkout")
     files[IMAGE_PINS] = container_file(container, IMAGE_PINS, 4096)
     if files[IMAGE_PINS] != source[PIN_FILE]:
         raise ValueError("image pin file differs from checkout")
@@ -119,8 +122,8 @@ def inventory(container, source, revision, digest, created):
         files[path] = container_file(container, path)
         if sha(files[path]) != expected:
             raise ValueError("image AOT fixture differs from checkout")
-    raw = container_file(container, "/opt/velox/lab-build.json")
-    files["/opt/velox/lab-build.json"] = raw
+    raw = container_file(container, "/opt/velox/runtime-build.json")
+    files["/opt/velox/runtime-build.json"] = raw
     build = strict(raw)
     if build["source_sha256"] != source_hash(source.items()):
         raise ValueError("image source differs from Git revision")
@@ -135,7 +138,7 @@ def inspect_image(image, revision):
     digest = item["Id"].removeprefix("sha256:")
     if (not SHA256.fullmatch(digest) or config["Labels"]["org.opencontainers.image.revision"] != revision
             or config["User"] != "10001:10001" or item["Os"] != "linux" or item["Architecture"] != "amd64"
-            or config["Entrypoint"] != ["/usr/local/bin/velox-lab"] or config["Cmd"] != ["/data/run"]):
+            or config["Entrypoint"] != ["/usr/local/bin/velox-runtime"] or config["Cmd"] != ["/data/run"]):
         raise ValueError("unexpected image identity, user, platform or launch configuration")
     stamp = datetime.fromisoformat(item["Created"]).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     container = run("docker", "create", "--network=none", "--cap-drop=ALL",
@@ -174,17 +177,18 @@ def verify_signature(public, key, message, signature):
         "-sigfile", signature, "-in", message)
 
 
-def statement(digest, revision, data, counts, os_hash, key):
+def statement(digest, revision, data, counts, os_hash, key, *, legacy=False):
+    names = LEGACY_NAMES if legacy else NAMES
     if not (SHA256.fullmatch(digest) and REVISION.fullmatch(revision)
-            and SHA256.fullmatch(key) and SHA256.fullmatch(os_hash) and set(data) == set(NAMES)):
+            and SHA256.fullmatch(key) and SHA256.fullmatch(os_hash) and set(data) == set(names)):
         raise ValueError("incomplete image binding")
     return canonical({
-        "_type": "https://in-toto.io/Statement/v1", "predicateType": TYPE,
-        "subject": [{"name": "velox-lab-docker-image-id", "digest": {"sha256": digest}}] +
-                   [{"name": name, "digest": {"sha256": sha(data[name])}} for name in NAMES],
-        "predicate": {"revision": revision, "scope": "offline_lab", "issuer_key_sha256": key,
+        "_type": "https://in-toto.io/Statement/v1", "predicateType": LEGACY_TYPE if legacy else TYPE,
+        "subject": [{"name": "velox-lab-docker-image-id" if legacy else "velox-runtime-docker-image-id", "digest": {"sha256": digest}}] +
+                   [{"name": name, "digest": {"sha256": sha(data[name])}} for name in names],
+        "predicate": {"revision": revision, "scope": "offline_lab" if legacy else "offline_replay", "issuer_key_sha256": key,
                       "inventory": counts, "dpkg_status_sha256": os_hash,
-                      "signer": "ephemeral_lab", "release": "HOLD", "deployment_authorized": False},
+                      "signer": "ephemeral_lab" if legacy else "ephemeral_test", "release": "HOLD", "deployment_authorized": False},
     })
 
 
@@ -195,7 +199,7 @@ def capture(dest, digest, revision, data, counts, os_hash):
     with tempfile.TemporaryDirectory() as private:
         key = Path(private) / "temporary.pem"
         run("openssl", "genpkey", "-algorithm", "ED25519", "-out", key)
-        public = dest / "lab-public.pem"
+        public = dest / "runtime-public.pem"
         run("openssl", "pkey", "-in", key, "-pubout", "-out", public)
         fingerprint = key_id(public)
         (dest / "statement.json").write_bytes(statement(digest, revision, data, counts, os_hash, fingerprint))
@@ -206,16 +210,20 @@ def capture(dest, digest, revision, data, counts, os_hash):
 
 def verify(dest, digest, revision, expected_key):
     message = dest / "statement.json"
-    verify_signature(dest / "lab-public.pem", expected_key, message, dest / "statement.sig")
-    data = {name: read(dest / name) for name in NAMES}
+    # Select a complete format. Never mix subject names, key paths or fixture pins.
     body = read(message)
-    pred = strict(body)["predicate"]
+    signed = strict(body)
+    legacy = signed["predicateType"] == LEGACY_TYPE
+    public = "lab-public.pem" if legacy else "runtime-public.pem"
+    verify_signature(dest / public, expected_key, message, dest / "statement.sig")
+    data = {name: read(dest / name) for name in (LEGACY_NAMES if legacy else NAMES)}
+    pred = signed["predicate"]
     counts = pred["inventory"]
-    if body != statement(digest, revision, data, counts, pred["dpkg_status_sha256"], expected_key):
+    if body != statement(digest, revision, data, counts, pred["dpkg_status_sha256"], expected_key, legacy=legacy):
         raise ValueError("signature subject differs from expected evidence")
     pins = read(Path(__file__).resolve().parents[1] / PIN_FILE, 4096)
-    check_fixture_inventory(strict(data["velox.spdx.json"]), pins)
-    return {"image_sha256": digest, "revision": revision, "issuer_key_sha256": expected_key,
+    check_fixture_inventory(strict(data["velox.spdx.json"]), pins, legacy=legacy)
+    return {"scope": pred["scope"], "image_sha256": digest, "revision": revision, "issuer_key_sha256": expected_key,
             "statement_sha256": sha(body), "inventory": counts, "signature_verified": True,
             "deployment_authorized": False, "release": "HOLD"}
 

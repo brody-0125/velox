@@ -62,7 +62,7 @@ impl Adapter {
     pub fn load(canonical_yaml: &str, overlay_yaml: &str) -> Result<Self, Error> {
         let canonical = velox_canonical_validate::validate_yaml(canonical_yaml)
             .map_err(|_| Error::InvalidModel)?;
-        let overlay: Overlay = velox_canonical_validate::parse_lab_yaml(overlay_yaml)
+        let overlay: Overlay = velox_canonical_validate::parse_config_yaml(overlay_yaml)
             .map_err(|_| Error::InvalidOverlay)?;
         Self::new(&canonical, &overlay)
     }

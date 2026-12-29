@@ -2,7 +2,7 @@ use super::*;
 use crate::digest;
 use ed25519_dalek::{Signer, SigningKey};
 
-const LAB: &str = "synthetic-lab-a";
+const ENV: &str = "synthetic-env-a";
 const NOW: Option<TrustedTime> = Some(TrustedTime {
     earliest_utc: 25,
     latest_utc: 30,
@@ -11,7 +11,7 @@ const NOW: Option<TrustedTime> = Some(TrustedTime {
 fn key() -> (SigningKey, TrustKey) {
     let signer = SigningKey::from_bytes(&[42; 32]);
     let key = TrustKey {
-        id: "lab-fixture".into(),
+        id: "test-fixture".into(),
         key: signer.verifying_key(),
         status: KeyStatus::Active,
         role: KeyRole::CompatibilityEvidence,
@@ -48,8 +48,8 @@ impl Graph {
                 .collect();
             let metadata = Metadata {
                 schema: 1,
-                lab_id: LAB.into(),
-                key_id: "lab-fixture".into(),
+                env_id: ENV.into(),
+                key_id: "test-fixture".into(),
                 artifact,
                 dependencies,
                 not_before_utc: 20,
@@ -86,7 +86,7 @@ fn reports_two_closed_signed_snapshots_but_keeps_external_verification_on_hold()
     let rollback = Graph::new(1, &signer);
     target.expected.swap(0, 2);
     target.signed.swap(1, 2);
-    let report = dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW).unwrap();
+    let report = dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW).unwrap();
     assert_eq!(report.target.map(|a| a.component), COMPONENTS);
     assert_eq!(report.target.map(|a| a.version), [Version(2, 0, 0); 3]);
     assert_eq!(report.rollback, rollback.expected);
@@ -107,7 +107,7 @@ fn rejects_incompatible_target_and_rollback_independently() {
     };
     target.signed[0].metadata.dependencies[0].supported = bad.clone();
     target.resign(0, &signer);
-    let rejection = dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW).unwrap_err();
+    let rejection = dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW).unwrap_err();
     assert_eq!(
         rejection,
         Rejected {
@@ -120,7 +120,7 @@ fn rejects_incompatible_target_and_rollback_independently() {
     rollback.signed[0].metadata.dependencies[1].supported = bad;
     rollback.resign(0, &signer);
     assert_eq!(
-        dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW).unwrap_err(),
+        dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW).unwrap_err(),
         Rejected {
             side: Side::Rollback,
             component: Some(Component::Runtime),
@@ -139,14 +139,14 @@ fn cannot_omit_duplicate_or_invent_graph_nodes_and_dependencies() {
         evidence: &target.signed[..2],
     };
     assert_eq!(
-        dry_run(LAB, partial, rollback.candidate(), &key, NOW)
+        dry_run(ENV, partial, rollback.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::WrongCardinality
     );
     target.expected[0] = target.expected[1];
     assert_eq!(
-        dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW)
+        dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::MissingOrDuplicateComponent
@@ -156,7 +156,7 @@ fn cannot_omit_duplicate_or_invent_graph_nodes_and_dependencies() {
     target.signed[0].metadata.dependencies[1] = duplicate;
     target.resign(0, &signer);
     assert_eq!(
-        dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW)
+        dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::MissingOrDuplicateDependency
@@ -165,7 +165,7 @@ fn cannot_omit_duplicate_or_invent_graph_nodes_and_dependencies() {
     target.signed[0].metadata.dependencies[1].component = Component::Runtime;
     target.resign(0, &signer);
     assert_eq!(
-        dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW)
+        dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::MissingOrDuplicateDependency
@@ -174,7 +174,7 @@ fn cannot_omit_duplicate_or_invent_graph_nodes_and_dependencies() {
     target.signed[0].metadata.dependencies[1].supported.min = Version(3, 0, 0);
     target.resign(0, &signer);
     assert_eq!(
-        dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW)
+        dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::InvalidMetadata
@@ -182,13 +182,13 @@ fn cannot_omit_duplicate_or_invent_graph_nodes_and_dependencies() {
 }
 
 #[test]
-fn binds_digest_version_and_lab_before_approving_any_graph() {
+fn binds_digest_version_and_env_before_approving_any_graph() {
     let (signer, key) = key();
     let mut target = Graph::new(2, &signer);
     let rollback = Graph::new(1, &signer);
     target.expected[0].sha256 = digest(b"different inert fixture");
     assert_eq!(
-        dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW)
+        dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::WrongIdentity
@@ -196,7 +196,7 @@ fn binds_digest_version_and_lab_before_approving_any_graph() {
     let mut target = Graph::new(2, &signer);
     target.expected[0].version = Version(3, 0, 0);
     assert_eq!(
-        dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW)
+        dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::WrongIdentity
@@ -204,7 +204,7 @@ fn binds_digest_version_and_lab_before_approving_any_graph() {
     let mut target = Graph::new(2, &signer);
     assert_eq!(
         dry_run(
-            "other-lab",
+            "other-env",
             target.candidate(),
             rollback.candidate(),
             &key,
@@ -216,7 +216,7 @@ fn binds_digest_version_and_lab_before_approving_any_graph() {
     );
     target.signed[0].metadata.expires_utc += 1;
     assert_eq!(
-        dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW)
+        dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::InvalidSignature
@@ -229,7 +229,7 @@ fn verifies_key_role_status_and_entire_clock_interval() {
     let target = Graph::new(2, &signer);
     let rollback = Graph::new(1, &signer);
     let check =
-        |key: &TrustKey, time| dry_run(LAB, target.candidate(), rollback.candidate(), key, time);
+        |key: &TrustKey, time| dry_run(ENV, target.candidate(), rollback.candidate(), key, time);
     key.role = KeyRole::LocalPolicy;
     assert_eq!(check(&key, NOW).unwrap_err().reason, Reason::WrongRole);
     key.role = KeyRole::CompatibilityEvidence;
@@ -276,13 +276,13 @@ fn rejects_higher_unchanged_and_same_version_substituted_rollback() {
     let target = Graph::new(2, &signer);
     let upgrade = Graph::new(3, &signer);
     assert_eq!(
-        dry_run(LAB, target.candidate(), upgrade.candidate(), &key, NOW)
+        dry_run(ENV, target.candidate(), upgrade.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::RollbackUpgradesComponent
     );
     assert_eq!(
-        dry_run(LAB, target.candidate(), target.candidate(), &key, NOW)
+        dry_run(ENV, target.candidate(), target.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::RollbackMatchesTarget
@@ -292,7 +292,7 @@ fn rejects_higher_unchanged_and_same_version_substituted_rollback() {
     substituted.signed[0].metadata.artifact = substituted.expected[0];
     substituted.resign(0, &signer);
     assert_eq!(
-        dry_run(LAB, target.candidate(), substituted.candidate(), &key, NOW)
+        dry_run(ENV, target.candidate(), substituted.candidate(), &key, NOW)
             .unwrap_err()
             .reason,
         Reason::RollbackSubstitutesSameVersion
@@ -312,5 +312,5 @@ fn allows_unchanged_component_when_the_signed_bounds_support_partial_rollback() 
         target.signed[idx].metadata.dependencies[dep].supported.min = Version(1, 0, 0);
         target.resign(idx, &signer);
     }
-    assert!(dry_run(LAB, target.candidate(), rollback.candidate(), &key, NOW).is_ok());
+    assert!(dry_run(ENV, target.candidate(), rollback.candidate(), &key, NOW).is_ok());
 }

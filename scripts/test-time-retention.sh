@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux synthetic lab. No host mounts, routes, clock settings or services are changed.
+# Linux synthetic replay. No host mounts, routes, clock settings or services are changed.
 set -euo pipefail
 if [[ $# != 1 && $# != 3 ]] || [[ $# == 3 && $2 != --soak-seconds && $2 != --soak-single-seconds && $2 != --delay-ms ]]; then
     echo 'usage: scripts/test-time-retention.sh NEW_OUTPUT_DIR [--soak-seconds N | --soak-single-seconds N | --delay-ms 5|75]' >&2
@@ -32,8 +32,8 @@ exec unshare --net --mount --pid --fork --kill-child=KILL --mount-proc --propaga
     if [[ ${3:-} == --delay-ms ]]; then
         tc qdisc add dev lo root netem delay "${4}ms"
         exec setpriv --bounding-set=-sys_time,-sys_admin,-net_admin \
-            python3 -I scripts/clock_delay_lab.py "$1" "$2" "$4"
+            python3 -I scripts/clock_delay_probe.py "$1" "$2" "$4"
     fi
     exec setpriv --bounding-set=-sys_time,-sys_admin,-net_admin \
-        python3 -I scripts/time_retention_lab.py "$@"
+        python3 -I scripts/time_retention_replay.py "$@"
 ' _ "$(readlink /proc/self/ns/net)" "$(readlink /proc/self/ns/mnt)" "$bin" "$@"

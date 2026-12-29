@@ -155,7 +155,7 @@ fn adapter_full_is_a_failed_attempt_not_an_ack_or_retry() {
 }
 
 #[test]
-fn configuration_and_typed_packet_reject_outside_lab_limits() {
+fn configuration_and_typed_packet_reject_outside_runtime_limits() {
     for peer in [
         SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 1234),
         SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),

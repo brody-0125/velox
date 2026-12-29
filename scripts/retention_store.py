@@ -1,4 +1,4 @@
-"""Bounded, append-only storage for the synthetic commit-v1 loopback lab.
+"""Bounded, append-only storage for the synthetic commit-v1 loopback test.
 
 The receiver accepts only the fixed probe emitted by retention_probe.rs.
 No endpoint discovery, wall-clock expiry, automatic replay or deployment gate.
@@ -23,6 +23,7 @@ SCHEMA = """CREATE TABLE retained (
     seq INTEGER PRIMARY KEY, ident TEXT NOT NULL UNIQUE, wire BLOB NOT NULL,
     client TEXT NOT NULL, head TEXT NOT NULL
 ) STRICT"""
+# The v1 chain and counter name are part of archived receipts. Keep their bytes stable.
 GENESIS = hashlib.sha256(b"velox/lab/retained/v1").hexdigest()
 DIGEST = re.compile("[0-9a-f]{64}")
 

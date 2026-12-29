@@ -1,4 +1,4 @@
-"""Collect bounded public-safe lab metadata, not release authorization."""
+"""Collect bounded public-safe runtime metadata, not release authorization."""
 
 import copy
 import hashlib
@@ -265,7 +265,7 @@ def benchmarks(repo, work, out, result):
     result["status"] = "MEASURED"
 
 
-def lab_contracts(result):
+def runtime_contracts(result):
     outcomes = {
         "PASS": ("PASS", "synthetic_contract_observed"),
         "COLLECTED": ("PASS", "lockfile_inventory_collected"),
@@ -282,7 +282,7 @@ def lab_contracts(result):
         else:
             status, reason = outcomes.get(status, (status, evidence_data.get("reason")))
         data = {
-            "id": f"LAB-EV-{number:03}", "purpose": purpose, "committed_refs": refs,
+            "id": f"VELOX-EV-{number:03}", "purpose": purpose, "committed_refs": refs,
             "evidence": evidence, "status": status, "reason": reason,
         }
         if evidence_data["status"] == "ERROR":
@@ -314,11 +314,11 @@ def write_summary(result):
     if not path:
         return
     with Path(path).open("a", encoding="utf-8") as stream:
-        stream.write("\n### Synthetic lab evidence\n\n")
+        stream.write("\n### Synthetic replay evidence\n\n")
         stream.write(f"Mode: `{result['mode']}`; release decision: `HOLD`\n\n")
         stream.write("Selected: " + ", ".join(f"`{stage}`" for stage in result["selected_stages"]) + ".\n\n")
         stream.write("| Contract | Evidence | Status | Reason |\n| --- | --- | --- | --- |\n")
-        for row in result["lab_contract_coverage"]["rows"]:
+        for row in result["runtime_contract_coverage"]["rows"]:
             reason = row["reason"]
             if row.get("stage"):
                 reason += f" ({row['stage']})"
@@ -332,7 +332,7 @@ def main(mode, out):
     out.mkdir()
     path = out / "coverage.json"
     result = {
-        "scope": "public-safe synthetic lab only", "mode": mode, "release_decision": "HOLD",
+        "scope": "public-safe synthetic replay only", "mode": mode, "release_decision": "HOLD",
         "checkout": {"status": "PENDING"}, "catalog": {},
         "selected_stages": list(MODE_STAGES[mode]),
         "hil": {"status": "NOT_RUN", "state": "EXTERNAL_REVIEW", "reason": "target_evidence_not_collected_by_hosted_ci"},
@@ -346,7 +346,7 @@ def main(mode, out):
         )
 
     def save():
-        result["lab_contract_coverage"] = lab_contracts(result)
+        result["runtime_contract_coverage"] = runtime_contracts(result)
         record(path, result)
 
     save()

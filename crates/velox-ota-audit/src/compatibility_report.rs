@@ -51,7 +51,9 @@ pub struct Dependency {
 #[serde(deny_unknown_fields)]
 pub struct Metadata {
     pub schema: u32,
-    pub lab_id: String,
+    // Preserve the original signed v1 field name.
+    #[serde(rename = "lab_id")]
+    pub env_id: String,
     pub key_id: String,
     pub artifact: Artifact,
     pub not_before_utc: u64,
@@ -125,14 +127,14 @@ pub fn signed_bytes(metadata: &Metadata) -> Result<Vec<u8>, serde_json::Error> {
 /// Verify both complete graph snapshots. Metadata signatures do not establish
 /// that any artifact exists or that a transition can be performed on real equipment.
 pub fn dry_run(
-    lab_id: &str,
+    env_id: &str,
     target: Candidate<'_>,
     rollback: Candidate<'_>,
     key: &TrustKey,
     time: Option<TrustedTime>,
 ) -> Result<Report, Rejected> {
-    let target = validate_graph(lab_id, target, key, time, Side::Target)?;
-    let rollback = validate_graph(lab_id, rollback, key, time, Side::Rollback)?;
+    let target = validate_graph(env_id, target, key, time, Side::Target)?;
+    let rollback = validate_graph(env_id, rollback, key, time, Side::Rollback)?;
     let mut changed = false;
     for (now, previous) in target.iter().zip(&rollback) {
         use std::cmp::Ordering::{Equal, Greater, Less};
@@ -168,7 +170,7 @@ pub fn dry_run(
 }
 
 fn validate_graph(
-    lab_id: &str,
+    env_id: &str,
     candidate: Candidate<'_>,
     key: &TrustKey,
     time: Option<TrustedTime>,
@@ -203,7 +205,7 @@ fn validate_graph(
             return Err(reject(Reason::MissingOrDuplicateComponent));
         };
         let metadata = &evidence.metadata;
-        if &metadata.artifact != expected || metadata.lab_id != lab_id {
+        if &metadata.artifact != expected || metadata.env_id != env_id {
             return Err(reject(Reason::WrongIdentity));
         }
         verify(evidence, key, time).map_err(reject)?;
@@ -228,7 +230,7 @@ fn verify(
     let metadata = &evidence.metadata;
     if metadata.schema != 1
         || !valid_id(&metadata.key_id)
-        || !valid_id(&metadata.lab_id)
+        || !valid_id(&metadata.env_id)
         || metadata.artifact.sha256 == [0; 32]
         || metadata.not_before_utc >= metadata.expires_utc
     {

@@ -202,7 +202,7 @@ fn kernel_credentials_and_durable_audit() {
 // All three processes inherit the *same* connected endpoint. The kernel must
 // supply credentials for the writer of each message, not the original opener.
 #[test]
-#[ignore = "isolated Linux lab with SETUID, SETGID, CHOWN and Python 3"]
+#[ignore = "isolated Linux environment with SETUID, SETGID, CHOWN and Python 3"]
 fn separated_users_share_only_the_request_channel() {
     use std::os::{
         fd::OwnedFd,

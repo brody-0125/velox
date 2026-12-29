@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = ROOT / "contracts" / "typed-observation-lab.v2.json"
+SCHEMA = ROOT / "contracts" / "typed-observation.v2.json"
 FIXTURE = ROOT / "examples" / "typed-observations.v2.jsonl"
 VERSION = "2.0"
 FIELDS = {"schema_version", "key", "state", "value"}

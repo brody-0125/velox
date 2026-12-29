@@ -1,4 +1,4 @@
-//! Bounded, opt-in transport for guarded laboratory observations.
+//! Bounded, opt-in transport for guarded observations.
 use crate::{EventPriority, GuardedEvent};
 use std::{
     collections::VecDeque,

@@ -1,8 +1,8 @@
 # SDV observation capability profile
 
-Velox defines its own minimum observation profile for the offline lab.
+Velox defines its own minimum observation profile for the offline replay.
 The profile identifies useful data families and records which observations
-the existing lab implements. It does not prescribe mandatory equipment
+the existing runtime implements. It does not prescribe mandatory equipment
 for a production vehicle or certify any safety function.
 
 The [machine-readable profile](../canonical_model/observation-profile.v1.json)
@@ -38,7 +38,7 @@ The current profile contains 18 entries across six observation domains.
 | Observation quality | 0 | 0 | 2 |
 | Total | 8 | 6 | 4 |
 
-All eight existing entries refer to the v1 lab registry. Six new entries
+All eight existing entries refer to the v1 signal registry. Six new entries
 are semantic candidates drawn from the pinned VSS sources. Examples include
 lifetime distance, maintenance interval, ambient air temperature and energy
 level. Traction battery charge refers to net capacity, not necessarily the
@@ -62,7 +62,7 @@ No individual items or runtime mappings are declared for those domains.
   cross-platform capability goal, `conditional` requires an appropriate
   provider, and `platform` describes the collector rather than the vehicle.
   The classification does not guarantee provider support.
-- `implementation` and `verification` distinguish existing numeric lab
+- `implementation` and `verification` distinguish existing numeric replay
   behavior from candidates with no runtime implementation or verification.
 - `vehicle_availability` remains `unknown` for vehicle observations,
   including the already implemented synthetic examples. A platform

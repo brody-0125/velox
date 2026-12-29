@@ -1,4 +1,4 @@
-//! Linux laboratory supervisor. Authorize the actual sender of each local
+//! Linux process supervisor. Authorize the actual sender of each local
 //! datagram, including when the sending socket changes hands. Only a trusted
 //! parent provisions children. Requests contain no identity or role fields.
 use crate::{

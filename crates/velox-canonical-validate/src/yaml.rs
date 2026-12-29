@@ -9,10 +9,10 @@ use std::{
 };
 
 pub const MAX_YAML_BYTES: usize = 1024 * 1024;
-const TOO_LARGE: &str = "lab YAML exceeds 1 MiB";
+const TOO_LARGE: &str = "configuration YAML exceeds 1 MiB";
 
 /// Limit reads even for inputs without a useful file length.
-pub fn read_lab_yaml(path: impl AsRef<Path>) -> io::Result<String> {
+pub fn read_config_yaml(path: impl AsRef<Path>) -> io::Result<String> {
     read_bounded(File::open(path)?)
 }
 
@@ -27,8 +27,8 @@ fn read_bounded(reader: impl Read) -> io::Result<String> {
     Ok(input)
 }
 
-/// Decode a single lab document. Apply domain validation to the result separately.
-pub fn parse_lab_yaml<T: DeserializeOwned>(input: &str) -> Result<T, CanonicalError> {
+/// Decode a single configuration document. Apply domain validation to the result separately.
+pub fn parse_config_yaml<T: DeserializeOwned>(input: &str) -> Result<T, CanonicalError> {
     if input.len() > MAX_YAML_BYTES {
         return Err(CanonicalError::InvalidYaml {
             reason: TOO_LARGE.into(),
@@ -52,7 +52,7 @@ pub fn parse_lab_yaml<T: DeserializeOwned>(input: &str) -> Result<T, CanonicalEr
     };
     serde_saphyr::from_str_with_options(input, options).map_err(|err| {
         // Parser diagnostics may contain field names or source excerpts.
-        let mut reason = String::from("invalid or unsupported lab YAML");
+        let mut reason = String::from("invalid or unsupported configuration YAML");
         if let Some(loc) = err.location() {
             reason.push_str(&format!(" at line {}, column {}", loc.line(), loc.column()));
         }
@@ -78,14 +78,14 @@ mod tests {
             "value: .inf",
             "value: .nan",
         ] {
-            assert!(parse_lab_yaml::<Value>(input).is_err(), "{input}");
+            assert!(parse_config_yaml::<Value>(input).is_err(), "{input}");
         }
-        assert!(parse_lab_yaml::<f64>(".inf").is_err());
+        assert!(parse_config_yaml::<f64>(".inf").is_err());
     }
 
     #[test]
     fn errors_do_not_echo_parser_input() {
-        let err = parse_lab_yaml::<Value>("private-sample: [").unwrap_err();
+        let err = parse_config_yaml::<Value>("private-sample: [").unwrap_err();
         assert!(matches!(err, CanonicalError::InvalidYaml { .. }));
         assert!(!err.to_string().contains("private-sample"));
     }
@@ -96,7 +96,7 @@ mod tests {
         let wide = format!("[{}1]", "1,".repeat(65_536));
         for text in [deep, wide] {
             assert!(text.len() < MAX_YAML_BYTES);
-            assert!(parse_lab_yaml::<Value>(&text).is_err());
+            assert!(parse_config_yaml::<Value>(&text).is_err());
         }
     }
 
@@ -105,7 +105,7 @@ mod tests {
         let mut doc = format!("x: 1\n#{}", "a".repeat(MAX_YAML_BYTES - 6));
         assert_eq!(doc.len(), MAX_YAML_BYTES);
         let input = read_bounded(doc.as_bytes()).unwrap();
-        assert_eq!(parse_lab_yaml::<Value>(&input).unwrap()["x"], 1);
+        assert_eq!(parse_config_yaml::<Value>(&input).unwrap()["x"], 1);
         doc.push_str("ab");
         let mut remaining = doc.as_bytes();
         assert_eq!(
@@ -113,7 +113,7 @@ mod tests {
             io::ErrorKind::InvalidData
         );
         assert_eq!(remaining, b"b");
-        assert!(parse_lab_yaml::<Value>(&doc[..MAX_YAML_BYTES + 1]).is_err());
+        assert!(parse_config_yaml::<Value>(&doc[..MAX_YAML_BYTES + 1]).is_err());
         assert!(read_bounded(&[0xff][..]).is_err());
     }
 }

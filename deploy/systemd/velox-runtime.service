@@ -1,12 +1,12 @@
 [Unit]
-Description=Velox finite offline observation lab
+Description=Velox finite offline observation runtime
 After=local-fs.target
 
 [Service]
 Type=oneshot
 DynamicUser=yes
-StateDirectory=velox-lab
-ExecStart=/usr/local/bin/velox-lab /var/lib/velox-lab/run
+StateDirectory=velox-runtime
+ExecStart=/usr/local/bin/velox-runtime /var/lib/velox-runtime/run
 TimeoutStartSec=60
 NoNewPrivileges=yes
 PrivateNetwork=yes

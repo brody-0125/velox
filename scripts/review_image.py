@@ -29,7 +29,7 @@ def assess(bundle, digest, revision, issuer, records, pins, as_of):
         raw = read(message, 4096)
         record = strict(raw)
         issued, expiry = (date.fromisoformat(record[field]) for field in ("issued_on", "expires_on"))
-        expected = {"scope": "offline_lab", "role": role, "issued_on": issued.isoformat(),
+        expected = {"scope": result["scope"], "role": role, "issued_on": issued.isoformat(),
                     "expires_on": expiry.isoformat(), "statement_sha256": result["statement_sha256"],
                     "decision": record["decision"]}
         if (raw != canonical(expected) or record["decision"] not in ("accept", "hold")

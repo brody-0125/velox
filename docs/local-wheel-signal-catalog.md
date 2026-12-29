@@ -1,4 +1,4 @@
-# Catalog-backed wheel speeds for the local lab
+# Catalog-backed wheel speeds for the local runtime
 
 The canonical registry now includes linear speed for all four wheel corners.
 This change adds three float64 signals to finite offline replay; it does not
@@ -14,8 +14,8 @@ add a CAN decoder or a vehicle binding.
 | 108 | `wheel_speed_rr_mps` | Rear-right wheel linear speed |
 
 The observation unit is m/s. The added signals use an inclusive 0–100 m/s
-lab validation range and a 100 ms freshness budget measured from local
-ingestion. Those limits match the existing front-left lab signal; neither
+example validation range and a 100 ms freshness budget measured from local
+ingestion. Those limits match the existing front-left example signal; neither
 is an OEM operating limit, sampling period, or safety threshold.
 IDs 101–105 and their definitions remain unchanged.
 
@@ -71,7 +71,7 @@ and bind consumers to a matching layout; retain the old numeric path until
 explicit compatibility tests pass. Add an external target mapping only
 after checking the target's released semantics and allowed value type.
 
-## Verify the lab path
+## Verify the replay path
 
 Run the Linux shared-memory integration tests and VSS compatibility checks:
 

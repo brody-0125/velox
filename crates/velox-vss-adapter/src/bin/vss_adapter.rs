@@ -7,7 +7,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         io::{self, Write},
         time::{Duration, Instant},
     };
-    use velox_canonical_validate::read_lab_yaml;
+    use velox_canonical_validate::read_config_yaml;
     use velox_os_adapters::VehicleOsAdapter;
     use velox_shm_ipc::{sealed::ObserverInput, ConsumerSlot};
     use velox_vss_adapter::Adapter;
@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if env::var("VELOX_VSS_DIRECTION").is_ok_and(|s| s != "CANONICAL_TO_VSS_READ_ONLY") {
         return Err("reverse projection forbidden".into());
     }
-    let adapter = Adapter::load(&read_lab_yaml(&a[2])?, &read_lab_yaml(&a[3])?)
+    let adapter = Adapter::load(&read_config_yaml(&a[2])?, &read_config_yaml(&a[3])?)
         .map_err(|e| format!("{e:?}"))?;
     let mut ring =
         ObserverInput::open(&a[1], ConsumerSlot::VssAdapter).map_err(|e| format!("{e:?}"))?;

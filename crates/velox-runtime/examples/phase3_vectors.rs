@@ -24,7 +24,7 @@ fn audit(case: &Value, dir: &Path) -> Result<(), velox_ota_audit::Error> {
         max: version,
     };
     let runtime = Runtime {
-        target: "lab".into(),
+        target: "replay".into(),
         base: version,
         canonical: version,
         registry: version,
@@ -47,7 +47,7 @@ fn audit(case: &Value, dir: &Path) -> Result<(), velox_ota_audit::Error> {
         counter: case["counter"].as_u64().ok_or(Error::Invalid)?,
         expires_utc: case["exp"].as_u64().ok_or(Error::Invalid)?,
         compatibility: Compatibility {
-            target: "lab".into(),
+            target: "replay".into(),
             base: range.clone(),
             canonical: range.clone(),
             registry: range.clone(),

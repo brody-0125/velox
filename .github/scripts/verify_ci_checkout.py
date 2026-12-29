@@ -1,4 +1,4 @@
-"""Validate the checkout used by the lab CI jobs and record bounded provenance."""
+"""Validate the checkout used by the runtime CI jobs and record bounded provenance."""
 
 import hashlib
 import json

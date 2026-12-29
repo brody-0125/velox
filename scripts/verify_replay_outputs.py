@@ -7,7 +7,7 @@ from pathlib import Path
 def lines(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
-def verify(root):
+def verify(root, *, example=False):
     collector=json.loads((root/"collector.json").read_text())
     count=collector["published"]
     if (type(count) is not int or not 1 <= count <= 1 << 18
@@ -28,6 +28,11 @@ def verify(root):
         raise ValueError("observer source order differs")
     if metrics["processed"]!=count or metrics["histogram"]["count"]!=count or metrics["remote_exported"]:
         raise ValueError("metrics discrepancy")
+    if example:
+        # The first two samples may expire before inspection. The last two
+        # have fixed outcomes regardless of how quickly the observers start.
+        if count != 4 or [x["quality"] for x in sentinel[2:]] != ["INVALID", "STALE"]:
+            raise ValueError("unexpected example replay count or signal quality")
     for x in sentinel:
         if x["quality"]!="OK" and (x["value"] is not None or x["score"] is not None):
             raise ValueError("stale or invalid sample exposed as valid")
@@ -40,4 +45,6 @@ def verify(root):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("directory",type=Path)
-    print(json.dumps(verify(p.parse_args().directory),indent=2))
+    p.add_argument("--example", action="store_true", help="check the bundled four-frame example")
+    args = p.parse_args()
+    print(json.dumps(verify(args.directory, example=args.example), indent=2))

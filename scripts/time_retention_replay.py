@@ -18,10 +18,10 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lab_retention as store
+import retention_store as store
 
 RUN = Path("/run")
-TLS = RUN / "velox-lab"
+TLS = RUN / "velox-runtime"
 NTS = RUN / "velox-time"
 SOAK_WATCHDOG = 120  # Supervises the process, never the time or HTTP grant.
 
@@ -102,7 +102,7 @@ def client(mode="nts"):
         auth += " offset 0.080"
     extra = ""
     if mode in ("mixed", "dual"):
-        # Two addresses of one lab server, not independent clocks. Force
+        # Two addresses of one test server, not independent clocks. Force
         # the negative control to combine an unauthenticated contributor.
         second = auth if mode == "dual" else ""
         extra = (f"server 192.0.2.4 {second} iburst minpoll 0 maxpoll 0\n"

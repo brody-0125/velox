@@ -10,8 +10,8 @@ use velox_spool::{
     SpoolRetentionPolicy, SpoolWriteLimits,
 };
 
-struct Lab(PathBuf);
-impl Lab {
+struct Rig(PathBuf);
+impl Rig {
     fn new() -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static DIR: AtomicU64 = AtomicU64::new(1);
@@ -31,7 +31,7 @@ impl Lab {
         Queue::new(self.0.join("store"), self.0.join("volatile"))
     }
 }
-impl Drop for Lab {
+impl Drop for Rig {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap();
     }
@@ -43,10 +43,10 @@ fn events() -> [Value; 2] {
 
 #[test]
 fn batch_never_leaves_a_prefix_even_if_one_record_would_fit() {
-    let lab = Lab::new();
+    let rig = Rig::new();
     let mut q = Queue::with_policy(
-        lab.0.join("store"),
-        lab.0.join("volatile"),
+        rig.0.join("store"),
+        rig.0.join("volatile"),
         SpoolRetentionPolicy {
             max_file_bytes: 64,
             max_rotated_files: 0,
@@ -69,8 +69,8 @@ fn batch_never_leaves_a_prefix_even_if_one_record_would_fit() {
 
 #[test]
 fn lost_receipt_cannot_clear_the_unknown_batch_or_allow_a_second_send() {
-    let lab = Lab::new();
-    let mut q = lab.queue();
+    let rig = Rig::new();
+    let mut q = rig.queue();
     let pending = q
         .stage_http(MediumWindow, &events(), b"endpoint", b"wire")
         .unwrap()
@@ -90,7 +90,7 @@ fn lost_receipt_cannot_clear_the_unknown_batch_or_allow_a_second_send() {
             .kind(),
         io::ErrorKind::StorageFull
     );
-    let mut restarted = lab.queue();
+    let mut restarted = rig.queue();
     assert_eq!(
         restarted.delivery_ledger(MediumWindow).unwrap(),
         std::slice::from_ref(&record)
@@ -110,15 +110,15 @@ fn lost_receipt_cannot_clear_the_unknown_batch_or_allow_a_second_send() {
 
 #[test]
 fn expired_before_send_preserves_payload_and_blocks_replay_across_restart() {
-    let lab = Lab::new();
-    let mut q = lab.queue();
+    let rig = Rig::new();
+    let mut q = rig.queue();
     let pending = q
         .stage_http(MediumWindow, &events(), b"endpoint", b"wire")
         .unwrap()
         .unwrap();
     let id = pending.id().to_owned();
     q.expire_http_before_send(pending).unwrap();
-    let mut restarted = lab.queue();
+    let mut restarted = rig.queue();
     let row = restarted
         .delivery_ledger(MediumWindow)
         .unwrap()
@@ -152,10 +152,10 @@ fn expired_before_send_preserves_payload_and_blocks_replay_across_restart() {
 
 #[test]
 fn concurrent_writers_admit_at_most_one_attempt() {
-    let lab = Lab::new();
+    let rig = Rig::new();
     let handles: Vec<_> = (0..8)
         .map(|_| {
-            let mut q = lab.queue();
+            let mut q = rig.queue();
             std::thread::spawn(move || {
                 q.stage_http(MediumWindow, &events(), b"url", b"data")
                     .is_ok()
@@ -168,15 +168,15 @@ fn concurrent_writers_admit_at_most_one_attempt() {
         .filter(|ok| *ok)
         .count();
     assert_eq!(admitted, 1);
-    assert_eq!(lab.queue().delivery_ledger(MediumWindow).unwrap().len(), 1);
+    assert_eq!(rig.queue().delivery_ledger(MediumWindow).unwrap().len(), 1);
 }
 
 #[cfg(unix)]
 #[test]
 fn private_segments_reject_links_and_aliased_directories() {
     use std::os::unix::fs::{symlink, PermissionsExt};
-    let lab = Lab::new();
-    let mut q = lab.queue();
+    let rig = Rig::new();
+    let mut q = rig.queue();
     q.append_records(SecurityAudit, &events(), Some(true))
         .unwrap();
     let path = q.segment_paths(SecurityAudit).unwrap().pop().unwrap();
@@ -192,7 +192,7 @@ fn private_segments_reject_links_and_aliased_directories() {
             & 0o777,
         0o700
     );
-    symlink(lab.0.join("store"), lab.0.join("volatile")).unwrap();
+    symlink(rig.0.join("store"), rig.0.join("volatile")).unwrap();
     assert!(q.append_records(SecurityAudit, &events(), None).is_err());
     assert!(q.try_recover_from_tmpfs().is_err());
     symlink(&path, path.with_file_name("security_audit.ndjson.link")).unwrap();
@@ -203,16 +203,16 @@ fn private_segments_reject_links_and_aliased_directories() {
 #[test]
 #[ignore = "requires a private 64 KiB tmpfs, see scripts/test-spool-enospc.sh"]
 fn private_tmpfs_enospc() {
-    let lab = Lab::new();
+    let rig = Rig::new();
     let primary = PathBuf::from(std::env::var_os("VELOX_ENOSPC_ROOT").unwrap()).join("primary");
-    let mut q = Queue::new(&primary, lab.0.join("volatile"));
+    let mut q = Queue::new(&primary, rig.0.join("volatile"));
     let data = [0, 1].map(|seq| json!({"seq":seq,"body":"s".repeat(40*1024)}));
     q.append_security_audit(&json!({"seq":-1})).unwrap();
     let committed = q.segment_paths(SecurityAudit).unwrap().pop().unwrap();
     let original = fs::read(&committed).unwrap();
     // Never attempt a host disk fill. This fixed ~80 KiB transaction cannot fit
     // on the private mount, even when it has no other writers.
-    let mut attempt = Queue::new(&primary, lab.0.join("unsent"));
+    let mut attempt = Queue::new(&primary, rig.0.join("unsent"));
     let staged = attempt
         .stage_http(
             MediumWindow,
@@ -246,7 +246,7 @@ fn private_tmpfs_enospc() {
     // must be separate and must not change the frozen bytes.
     q.append_security_audit(&json!({"seq":2})).unwrap();
     assert_eq!(q.segment_paths(SecurityAudit).unwrap().len(), 3);
-    let mut recovered = Queue::new(lab.0.join("replacement"), lab.0.join("volatile"));
+    let mut recovered = Queue::new(rig.0.join("replacement"), rig.0.join("volatile"));
     assert_eq!(recovered.try_recover_from_tmpfs().unwrap(), 3);
     assert_eq!(recovered.try_recover_from_tmpfs().unwrap(), 0);
     let mut seqs = Vec::new();
@@ -268,9 +268,9 @@ fn private_tmpfs_enospc() {
 #[test]
 fn reopening_shared_storage_never_grants_audit_or_delivery_authority() {
     use std::os::unix::fs::PermissionsExt;
-    let lab = Lab::new();
-    let dir = lab.0.join("store");
-    let mut q = lab.queue();
+    let rig = Rig::new();
+    let dir = rig.0.join("store");
+    let mut q = rig.queue();
     let pending = q
         .stage_http(MediumWindow, &events(), b"url", b"wire")
         .unwrap()
@@ -278,18 +278,18 @@ fn reopening_shared_storage_never_grants_audit_or_delivery_authority() {
     let record = q.delivery_ledger(MediumWindow).unwrap().pop().unwrap();
     let saved = fs::read(&record.path).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o750)).unwrap();
-    assert!(lab.queue().append_persistent_audit(&events()[0]).is_err());
-    assert!(lab.queue().delivery_ledger(MediumWindow).is_err());
+    assert!(rig.queue().append_persistent_audit(&events()[0]).is_err());
+    assert!(rig.queue().delivery_ledger(MediumWindow).is_err());
     assert!(q.acknowledge_http(pending, "2".repeat(64)).is_err());
     assert!(q
         .stage_http(SecurityAudit, &events(), b"url", b"wire")
         .is_err());
-    assert!(!lab.0.join("volatile").exists());
+    assert!(!rig.0.join("volatile").exists());
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     fs::set_permissions(&record.path, fs::Permissions::from_mode(0o640)).unwrap();
-    assert!(lab.queue().delivery_ledger(MediumWindow).is_err());
+    assert!(rig.queue().delivery_ledger(MediumWindow).is_err());
     fs::set_permissions(&record.path, fs::Permissions::from_mode(0o600)).unwrap();
-    let alias = lab.0.join("alias");
+    let alias = rig.0.join("alias");
     fs::hard_link(&record.path, &alias).unwrap();
     assert!(q.delivery_ledger(MediumWindow).is_err());
     fs::remove_file(alias).unwrap();

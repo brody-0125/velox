@@ -15,9 +15,9 @@ so the runner's optional features do not determine the module. This applies
 to ahead-of-time compilation. The runtime still enforces the engine,
 configuration, signature and architecture checks.
 
-The [fixture pins](../deploy/container/lab-aot.sha256) cover the compiled
+The [fixture pins](../deploy/container/replay-aot.sha256) cover the compiled
 module, manifest, signature and public key. The workspace job, Docker build
-and lab entrypoint check those bytes before using them. Image inspection
+and replay entrypoint check those bytes before using them. Image inspection
 compares the packaged pins to the requested Git revision before replay.
 Offline verification checks the four file hashes and the pin file hash
 in the signed SPDX document against the verifier checkout.
@@ -28,7 +28,7 @@ check. Review the source, toolchain and target, then reproduce the fixture
 on independent builders before changing any pin. Never refresh expected
 values from a failing image. The publicly known fixture key cannot serve
 as a release credential. Matching these files does not imply identical
-container timestamps, image IDs or lab signing keys.
+container timestamps, image IDs or test signing keys.
 
 ## Reproduce one image
 
@@ -41,15 +41,15 @@ set -euo pipefail
 revision=$(git rev-parse HEAD)
 git -c core.autocrlf=false archive --format=tar "$revision" |
   docker build --platform linux/amd64 --build-arg VELOX_REVISION="$revision" \
-    -t "velox-lab:$revision" -
-python3 scripts/image_evidence.py capture --image "velox-lab:$revision" \
+    -t "velox-runtime:$revision" -
+python3 scripts/image_evidence.py capture --image "velox-runtime:$revision" \
   --revision "$revision" --directory ./image-evidence
 ```
 
 The capture command inspects a local image, verifies the revision, user,
 launch command, selected files and program hashes, then starts that inspected
 image with all capabilities dropped and networking disabled. It removes only
-its own temporary container. Run it only for your trusted lab build.
+its own temporary container. Run it only for your trusted runtime build.
 
 The build records [Cargo compiler artifacts](https://doc.rust-lang.org/cargo/reference/external-tools.html#json-messages)
 and intersects them with the normal [target dependency tree](https://doc.rust-lang.org/cargo/commands/cargo-tree.html).
@@ -59,11 +59,11 @@ checksum or unexpected executable blocks collection.
 
 | Evidence | What to check |
 | --- | --- |
-| `lab-build.json` | Hashes of the build inputs and lockfile, compiler, target, feature sets, normal dependency edges and seven binary digests |
+| `runtime-build.json` | Hashes of the build inputs and lockfile, compiler, target, feature sets, normal dependency edges and seven binary digests |
 | `velox.spdx.json` | [SPDX 2.3](https://spdx.github.io/spdx-spec/v2.3/) packages for the selected Rust graph and installed Debian packages, plus hashes of executable and replay inputs |
 | `replay.json` | Four synthetic observations, sealed snapshot and five independent readers |
 | `statement.json` | Docker image ID, event revision, digests of these three files, dpkg database digest, inventory counts and HOLD verdict |
-| `statement.sig` and `lab-public.pem` | Detached Ed25519 signature over the exact statement bytes and the public verification key |
+| `statement.sig` and `runtime-public.pem` | Detached Ed25519 signature over the exact statement bytes and the public verification key |
 
 The Docker image ID can identify an OCI index or image configuration,
 depending on the engine. A rebuild can produce a different ID. The report
@@ -84,7 +84,7 @@ python3 scripts/image_evidence.py verify --directory ./image-evidence \
 ```
 
 The capture process deletes the temporary private key after signing.
-This lab signature provides integrity relative to the recorded key.
+This test signature provides integrity relative to the recorded key.
 A production signer must use an independently provisioned trust anchor.
 
 ## Independent review records
@@ -96,7 +96,7 @@ review directory, each role supplies `ROLE.json`, `ROLE.sig` and `ROLE.pem`
 with `ROLE` equal to `independent-reviewer` or `release-authority`.
 
 The exact signed JSON object contains only `role`, `scope` set to
-`offline_lab`, `statement_sha256`, `decision` set to `accept` or `hold`,
+`offline_replay`, `statement_sha256`, `decision` set to `accept` or `hold`,
 `issued_on` and `expires_on`. Dates use `YYYY-MM-DD` with an exclusive
 expiry. Use sorted keys, compact separators, ASCII JSON and one final LF.
 A signed authority decision cannot predate the independent review.

@@ -15,7 +15,7 @@ fn envelope(trusted: bool) -> String {
 }
 
 #[test]
-fn only_bounded_concrete_lab_subjects_are_allowed() {
+fn only_bounded_concrete_replay_subjects_are_allowed() {
     let body = envelope(true);
     let allow = |key: &str| evaluate_remote_egress(key, body.as_bytes()).allow;
     for key in [

@@ -1,4 +1,4 @@
-name: Local lab verification
+name: Runtime verification
 on:
   pull_request:
   push:
@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('velox-lab-pr-{0}', github.event.pull_request.number) || format('velox-lab-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  group: ${{ github.event_name == 'pull_request' && format('velox-runtime-pr-{0}', github.event.pull_request.number) || format('velox-runtime-run-{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   RUSTUP_TOOLCHAIN: '1.100.1'
@@ -92,14 +92,14 @@ jobs:
           git rev-parse HEAD
           sha256sum canonical_model/observation-profile.v1.json canonical_model/signals.yaml adapters/vss/canonical_to_vss.yaml "$RUNNER_TEMP/velox-profile-registry/canonical-model.json" "$RUNNER_TEMP/velox-profile-projection.json"
           python3 scripts/check_observation_profile_artifacts.py --registry-json "$RUNNER_TEMP/velox-profile-registry/canonical-model.json" --projection-json "$RUNNER_TEMP/velox-profile-projection.json"
-      - name: Run local lab replay
-        run: scripts/run-local-lab.sh "$RUNNER_TEMP/velox-lab"
-      - name: Verify local lab outputs
-        run: python3 scripts/verify_lab_outputs.py "$RUNNER_TEMP/velox-lab"
+      - name: Run local replay
+        run: scripts/run-local-replay.sh "$RUNNER_TEMP/velox-runtime"
+      - name: Verify local replay outputs
+        run: python3 scripts/verify_replay_outputs.py --example "$RUNNER_TEMP/velox-runtime"
       - name: AOT-only process evidence
         run: |
-          cargo run --locked --offline -p velox-runtime --example build_lab_aot -- "$RUNNER_TEMP/velox-aot"
-          (cd "$RUNNER_TEMP/velox-aot" && sha256sum --strict --check "$GITHUB_WORKSPACE/deploy/container/lab-aot.sha256")
+          cargo run --locked --offline -p velox-runtime --example build_replay_aot -- "$RUNNER_TEMP/velox-aot"
+          (cd "$RUNNER_TEMP/velox-aot" && sha256sum --strict --check "$GITHUB_WORKSPACE/deploy/container/replay-aot.sha256")
           VELOX_RUNTIME_AOT_FIXTURE="$RUNNER_TEMP/velox-aot" cargo test --locked --offline -p velox-runtime --no-default-features --features aot --test aot_runtime -- --ignored
           cargo tree --locked --offline -p velox-runtime --no-default-features --features aot -e normal > "$RUNNER_TEMP/aot-deps.txt"
           ! grep -E 'cranelift-codegen|wasmtime-internal-cranelift' "$RUNNER_TEMP/aot-deps.txt"
@@ -159,17 +159,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build pinned AOT lab image from the event commit
+      - name: Build pinned AOT runtime image from the event commit
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git -c core.autocrlf=false archive --format=tar "$GITHUB_SHA" |
-            docker build --platform linux/amd64 --build-arg VELOX_REVISION="$GITHUB_SHA" -t "velox-lab:$GITHUB_SHA" -
-      - name: Inspect actual binaries and installed packages, replay offline and sign lab evidence
+            docker build --platform linux/amd64 --build-arg VELOX_REVISION="$GITHUB_SHA" -t "velox-runtime:$GITHUB_SHA" -
+      - name: Inspect actual binaries and installed packages, replay offline and sign runtime evidence
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/image-outputs"
-          python3 scripts/image_evidence.py capture --image "velox-lab:$GITHUB_SHA" \
+          python3 scripts/image_evidence.py capture --image "velox-runtime:$GITHUB_SHA" \
             --revision "$GITHUB_SHA" --directory "$RUNNER_TEMP/image-outputs/evidence" |
             tee "$RUNNER_TEMP/image-outputs/verification.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

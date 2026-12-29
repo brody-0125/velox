@@ -4,13 +4,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Run the local example with `scripts/run-local-replay.sh` and check it with `python3 scripts/verify_replay_outputs.py --example` followed by the output directory. Update external callers to the new paths. The Cargo examples are now `build_replay_wasm` and `build_replay_aot`.
+- Use the `velox-runtime` image and entrypoint. See [deployment](docs/deployment.md) for the volume, agent and service settings. Existing volumes are not moved automatically.
+- Use `read_config_yaml`, `parse_config_yaml` and `Metadata.env_id` in Rust. The serialized environment field and the v1 retention chain remain unchanged.
+- Use `runtime_contract_coverage`, `VELOX-EV` and `VELOX-REQ` for new reports. Historical CI comparisons and offline verification still recognize the preceding artifact formats.
+
 ### Added
 
 - [Clock and retention checks](docs/time-retention.md) for every active NTS source, optional remeasurement after the journal write, mTLS commit receipts, restored backups and a real Collector outage. Upgrade journal readers before writers can emit `clock-expired`.
 - Sealed Linux replay, per-message peer credentials, measured NTS clock evidence and authenticated HTTP offload.
 - Atomic HTTP outbox, durable duplicate suppression, receipt reconciliation and interruption tests.
-- Per-image SPDX inventory, offline container replay and independent signature checks for lab review.
-- Baseline GNU/Linux amd64 AOT compilation and pinned lab fixture hashes checked before replay and during offline verification.
+- Per-image SPDX inventory, offline container replay and independent signature checks for runtime review.
+- Baseline GNU/Linux amd64 AOT compilation and pinned replay fixture hashes checked before replay and during offline verification.
 
 - Scoped offline blueprint evidence receipts, explicit baseline comparison and independent CI artifacts.
 
@@ -28,7 +35,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Local observation clock metadata, freshness and lifecycle evidence, with explicit local-only scope.
 - Versioned evidence bundles, synthetic review-gate records, and a scoped diagnostic JSONL compatibility manifest.
 - Versioned SDV observation capability profile, independent offline typed fixtures, and a Python-based IDL compatibility comparison. These additions do not implement a new runtime data format.
-- Scoped laboratory requirements-to-evidence traceability, with distinct evidence statuses and explicit unverified external criteria.
+- Scoped runtime requirements-to-evidence traceability, with distinct evidence statuses and explicit unverified external criteria.
 - Independent generated Rust and Java reader compatibility experiment, including measured typed relay behavior alongside the existing Python results.
 - CI comparison of the committed observation profile with independently normalized catalog artifacts and negative drift controls.
 - Advisory Evidence CI with machine-readable state, standalone HTML and Markdown reports, and conditional historical performance comparisons.

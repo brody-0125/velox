@@ -13,19 +13,19 @@ Manual named POSIX exercises use leases. Stop their processes before invoking `v
 Build a local image with a Docker-compatible engine:
 
 ```bash
-docker build -t localhost/velox-lab:0.1.0 .
+docker build -t localhost/velox-runtime:0.1.0 .
 docker run --rm --network=none --cap-drop=ALL --read-only \
   --security-opt=no-new-privileges \
-  -v velox-lab-data:/data localhost/velox-lab:0.1.0 /data/run
+  -v velox-runtime-data:/data localhost/velox-runtime:0.1.0 /data/run
 ```
 
 The directory must be new and writable by container UID 10001. A new named volume can inherit the image's directory ownership; for an existing volume, confirm ownership rather than recursively changing unrelated data.
 
-The image builds a synthetic AOT fixture in the compiler stage and copies an AOT-only runtime into the final stage. The public fixture signing key is for this lab only. No hardware devices or external network are required.
+The image builds a synthetic AOT fixture in the compiler stage and copies an AOT-only runtime into the final stage. The public fixture signing key is for this replay only. No hardware devices or external network are required.
 
-The [Ankaios manifest](../deploy/ankaios/velox_platform_state.yaml) runs a single finite container with the same logical role arrangement. It requires a local agent named `local_lab`, the image built above and a dedicated volume. The [slot topology](../deploy/ankaios/slot-topology.json) lists the individual consumer roles. Splitting them into separately managed containers requires a validated shared-memory mount and coordinated lifetime protocol.
+The [Ankaios manifest](../deploy/ankaios/velox_platform_state.yaml) runs a single finite container with the same logical role arrangement. It requires a local agent named `local_runtime`, the image built above and a dedicated volume. The [slot topology](../deploy/ankaios/slot-topology.json) lists the individual consumer roles. Splitting them into separately managed containers requires a validated shared-memory mount and coordinated lifetime protocol.
 
-The [systemd unit](../deploy/systemd/velox-runtime.service) expects the installed binaries, fixture data at `/opt/velox`, and the local entrypoint at `/usr/local/bin/velox-lab`. It is a one-shot, isolated lab unit, not a persistent vehicle service.
+The [systemd unit](../deploy/systemd/velox-runtime.service) expects the installed binaries, fixture data at `/opt/velox`, and the local entrypoint at `/usr/local/bin/velox-runtime`. It is a one-shot, isolated replay unit, not a persistent vehicle service.
 
 Container execution, Ankaios execution and systemd sandbox behavior have not been verified on the target. Static configuration parsing does not establish runtime isolation.
 
