@@ -91,3 +91,9 @@ pub fn load_wasm(path: &Path) -> io::Result<PooledWasmHost> {
 pub mod cli;
 
 pub mod lifecycle;
+
+#[cfg(all(target_os = "linux", target_has_atomic = "64"))]
+mod ingest;
+pub mod measurement;
+#[cfg(all(target_os = "linux", target_has_atomic = "64"))]
+mod provider;

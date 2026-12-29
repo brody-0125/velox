@@ -18,4 +18,4 @@
 
 신규 입력이 수락되고 해당 출처·채널의 최신값이 Fresh이며 세대와 순번까지 일치할 때만 입력을 그대로 반환하는 Wasm 규칙을 실행한다. 중복과 tick은 이전 값이 유효해도 채점하지 않는다. 시계 역행도 원래 사건 순서로 처리한다. 실행 전에 전체 입력을 확인한다. 입력과 출력은 각각 16 MiB, 사건 수는 16,384개까지 허용한다. 실행마다 새 호스트를 생성하고 원격 전송과 실시간 IPC는 사용하지 않는다.
 
-단일 프로세스 연동은 `bash scripts/check-scored-replay.sh QUALITY_CHECKOUT EMBEDDED_CHECKOUT`으로 검증한다. [CI](../.github/workflows/scored-replay.yml)에 고정한 측정 수신기 사본에 채점기를 연결하고 기존 재시작·측정 중단 시나리오를 실행한다. Wasm은 채점 단계에서만 실행한다. 두 작업이 병합되면 두 인자에 동일한 통합 체크아웃을 지정할 수 있다.
+저장소 루트에서 `bash scripts/check-scored-replay.sh . .`을 실행한다. [CI](../.github/workflows/scored-replay.yml)에서는 같은 커밋의 측정 수신기와 채점기를 함께 빌드하고 재시작과 측정 중단 시나리오를 검증한다. Wasm은 채점 단계에서만 실행한다.
