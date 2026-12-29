@@ -44,10 +44,7 @@ impl MetricsExporter {
         ring: &mut TraceConsumer<'_, N>,
         spool: &mut PersistentTelemetryQueue,
     ) -> std::io::Result<()> {
-        if let Some((class, event, sync)) = &self.pending {
-            spool.append_record(*class, event, Some(*sync))?;
-            self.pending = None;
-        }
+        self.flush_pending(spool)?;
         let snap = hist.take_snapshot("rt_decode");
         let dropped = ring.dropped();
         let delta = dropped.saturating_sub(self.last_dropped);
@@ -64,9 +61,14 @@ impl MetricsExporter {
         };
         let event = json!({"histogram":snap,"dropped_delta":delta,"trace_samples":traces,"critical":critical});
         self.pending = Some((class, event, critical));
-        let (class, event, sync) = self.pending.as_ref().unwrap();
-        spool.append_record(*class, event, Some(*sync))?;
-        self.pending = None;
+        self.flush_pending(spool)
+    }
+
+    fn flush_pending(&mut self, spool: &mut PersistentTelemetryQueue) -> std::io::Result<()> {
+        if let Some((class, event, sync)) = &self.pending {
+            spool.append_record(*class, event, Some(*sync))?;
+            self.pending = None;
+        }
         Ok(())
     }
 }
@@ -75,9 +77,33 @@ impl MetricsExporter {
 mod tests {
     use super::*;
     use velox_metrics_ns::SpscTraceRing;
+
+    fn stored(queue: &PersistentTelemetryQueue, class: SpoolClass) -> Vec<serde_json::Value> {
+        let mut rows = Vec::new();
+        for path in queue.segment_paths(class).unwrap() {
+            let data = std::fs::read_to_string(path).unwrap();
+            for line in data.lines() {
+                rows.push(serde_json::from_str(line).unwrap());
+            }
+        }
+        rows
+    }
+
     #[test]
     fn failed_spool_write_retains_interval_for_retry() {
-        let root = std::env::temp_dir().join(format!("velox-metrics-retry-{}", std::process::id()));
+        retry_after_two_failures(false);
+    }
+
+    #[test]
+    fn a_drop_while_retrying_only_marks_the_next_interval_critical() {
+        retry_after_two_failures(true);
+    }
+
+    fn retry_after_two_failures(drop_sample: bool) {
+        let root = std::env::temp_dir().join(format!(
+            "velox-metrics-retry-{}-{drop_sample}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&root).unwrap();
         let a = root.join("a");
         let b = root.join("b");
@@ -86,22 +112,49 @@ mod tests {
         let mut queue = PersistentTelemetryQueue::new(&a, &b);
         let mut ring = SpscTraceRing::<2>::new();
         let (mut producer, mut consumer) = ring.split();
-        producer.push_packed(1, 5);
+        assert!(producer.push_packed(1, 5));
         let h = LatencyHistogramNs::new();
         h.record_ns(8);
         let mut exporter = MetricsExporter::new(ExporterConfig::default());
         assert!(exporter.tick(&h, &mut consumer, &mut queue).is_err());
-        assert!(exporter.pending.is_some());
+        let first = exporter.pending.clone().unwrap();
+        assert_eq!(first.0, SpoolClass::AuditLong);
+        assert!(!first.2);
+
+        // A failed retry must leave both the new samples and their histogram intact.
+        assert!(producer.push_packed(2, 6));
+        h.record_ns(16);
+        if drop_sample {
+            assert!(!producer.push_packed(3, 1_u64 << 48));
+        }
+        assert!(exporter.tick(&h, &mut consumer, &mut queue).is_err());
+        assert_eq!(exporter.pending.as_ref(), Some(&first));
+
         std::fs::remove_file(&a).unwrap();
         std::fs::remove_file(&b).unwrap();
         exporter.tick(&h, &mut consumer, &mut queue).unwrap();
         assert!(exporter.pending.is_none());
-        let paths = queue.segment_paths(SpoolClass::AuditLong).unwrap();
-        let content = paths
-            .iter()
-            .map(|p| std::fs::read_to_string(p).unwrap())
-            .collect::<String>();
-        assert!(content.contains("[1,5]"));
+        let normal = stored(&queue, SpoolClass::AuditLong);
+        let critical = stored(&queue, SpoolClass::SecurityAudit);
+        assert_eq!(normal.len() + critical.len(), 2);
+        assert_eq!(normal[0], first.1);
+        let second = if drop_sample {
+            assert_eq!(critical.len(), 1);
+            &critical[0]
+        } else {
+            assert!(critical.is_empty());
+            &normal[1]
+        };
+        for (row, trace, duration, dropped) in [
+            (&normal[0], [1, 5], 8, false),
+            (second, [2, 6], 16, drop_sample),
+        ] {
+            assert_eq!(row["trace_samples"], json!([trace]));
+            assert_eq!(row["histogram"]["count"], 1);
+            assert_eq!(row["histogram"]["sum_ns"], duration);
+            assert_eq!(row["dropped_delta"], u64::from(dropped));
+            assert_eq!(row["critical"], dropped);
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }
