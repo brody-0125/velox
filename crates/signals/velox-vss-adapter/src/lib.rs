@@ -158,7 +158,12 @@ impl Adapter {
         };
         let (mut quality, _) = e
             .limits
-            .evaluate(frame.value, frame.quality, frame.ingest_boot_ns, now_boot_ns)
+            .evaluate(
+                frame.value,
+                frame.quality,
+                frame.ingest_boot_ns,
+                now_boot_ns,
+            )
             .ok_or(Error::ClockRegression)?;
         let mut value = None;
         if quality == Quality::Ok {

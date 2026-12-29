@@ -15,12 +15,24 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Check out the pinned design baseline
+        if: contains(github.event.pull_request.body, '[compare-design-baseline]')
+        uses: actions/checkout@v4
+        with:
+          ref: da71a57da102f1a28f49189c5bc79f633795793a
+          path: .design-baseline
+          persist-credentials: false
       - name: Compare the base and merge candidate
         env:
+          COMPARE_DESIGN: ${{ contains(github.event.pull_request.body, '[compare-design-baseline]') }}
           BASE: ${{ github.event.pull_request.base.sha }}
           RUSTUP_TOOLCHAIN: '1.100.1'
         run: |
           test "$(git rev-parse HEAD^1)" = "$BASE"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
-          python3 scripts/compare_replay.py "$RUNNER_TEMP/base" .
+          args=("$RUNNER_TEMP/base" .)
+          if [[ "$COMPARE_DESIGN" == true ]]; then
+            args+=(.design-baseline)
+          fi
+          python3 scripts/compare_replay.py "${args[@]}"
