@@ -10,6 +10,7 @@ An architecture decision record (ADR) explains a choice that future maintainers 
 | --- | --- | --- | --- |
 | [0001](0001-workspace-groups.md) | Group packages by responsibility and preserve Cargo identities | Accepted, recorded retrospectively | [PR #72](https://github.com/brody-0125/velox/pull/72) |
 | [0003](0003-sampling.md) | Share sampling in metrics-ns | Proposed | [Compatibility test](../../crates/observability/velox-metrics-exporter/tests/sampling.rs) |
+| [0004](0004-ingestion-quality.md) | Share numeric ingestion rules | Proposed | [Signal boundary cases](../design/signals.md#boundary-example) |
 
 ## When to write one
 

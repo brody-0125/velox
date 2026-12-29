@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use velox_canonical_validate::quality::{Quality, SignalLimits};
 use velox_shm_ipc::TracedCanonicalFrame;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -36,9 +37,7 @@ pub struct Overlay {
 #[derive(Clone, Debug)]
 struct Entry {
     mapping: Mapping,
-    min: f64,
-    max: f64,
-    ttl_ns: u64,
+    limits: SignalLimits,
     integer: bool,
 }
 
@@ -124,12 +123,7 @@ impl Adapter {
                 _ => return Err(Error::InvalidOverlay),
             };
             let id = s["signal_id"].as_u64().unwrap() as u32;
-            let min = s["valid_range"][0].as_f64().ok_or(Error::InvalidModel)?;
-            let max = s["valid_range"][1].as_f64().ok_or(Error::InvalidModel)?;
-            let ttl_ns = s["default_ttl_ms"]
-                .as_u64()
-                .and_then(|x| x.checked_mul(1_000_000))
-                .ok_or(Error::InvalidModel)?;
+            let limits = SignalLimits::from_definition(s).map_err(|_| Error::InvalidModel)?;
             if !matches!(s["value_type"].as_str(), Some("float32" | "float64")) {
                 return Err(Error::InvalidModel);
             }
@@ -138,9 +132,7 @@ impl Adapter {
                     id,
                     Entry {
                         mapping: m.clone(),
-                        min,
-                        max,
-                        ttl_ns,
+                        limits,
                         integer,
                     },
                 )
@@ -164,32 +156,26 @@ impl Adapter {
         let Some(e) = self.by_id.get(&frame.signal_id) else {
             return Ok(None);
         };
-        let age = now_boot_ns
-            .checked_sub(frame.ingest_boot_ns)
+        let (mut quality, _) = e
+            .limits
+            .evaluate(frame.value, frame.quality, frame.ingest_boot_ns, now_boot_ns)
             .ok_or(Error::ClockRegression)?;
-        let mut quality = if frame.quality == 2 || frame.value < e.min || frame.value > e.max {
-            "INVALID"
-        } else if frame.quality == 1 || age > e.ttl_ns {
-            "STALE"
-        } else {
-            "OK"
-        };
         let mut value = None;
-        if quality == "OK" {
+        if quality == Quality::Ok {
             let v = frame.value * e.mapping.scale + e.mapping.offset;
             if v.is_finite()
                 && (!e.integer || (v.round() >= i16::MIN as f64 && v.round() <= i16::MAX as f64))
             {
                 value = Some(if e.integer { v.round() } else { v });
             } else {
-                quality = "INVALID";
+                quality = Quality::Invalid;
             }
         }
         Ok(Some(Datapoint {
             vss_path: e.mapping.vss_path.clone(),
             value,
             unit: e.mapping.vss_unit.clone(),
-            quality,
+            quality: quality.label(),
             ingest_boot_ns: frame.ingest_boot_ns,
             time_trusted: frame.time_trusted == 1,
             frame_seq: frame.frame_seq,
@@ -222,6 +208,22 @@ mod tests {
         assert_eq!(s.unit, "degrees");
         let j = serde_json::to_value(p).unwrap();
         assert!(j.get("timestamp_utc").is_none());
+    }
+    #[test]
+    fn projection_checks_the_canonical_range_before_scaling() {
+        let a = Adapter::load(C, O).unwrap();
+        let at_ttl = 100_001_000;
+        let upper = frame(101, 100.0, 0);
+        let p = a.project(&upper, at_ttl, 0).unwrap().unwrap();
+        assert_eq!(p.quality, "OK");
+        assert_eq!(p.value, Some(360.0));
+        let expired = a.project(&upper, at_ttl + 1, 0).unwrap().unwrap();
+        assert_eq!(expired.quality, "STALE");
+        assert_eq!(expired.value, None);
+        let bad = frame(101, 101.0, 1);
+        let invalid = a.project(&bad, at_ttl + 1, 0).unwrap().unwrap();
+        assert_eq!(invalid.quality, "INVALID");
+        assert_eq!(invalid.value, None);
     }
     #[test]
     fn stale_invalid_and_future_never_project_as_ok() {

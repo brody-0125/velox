@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
+pub mod quality;
 mod yaml;
 pub use yaml::{parse_config_yaml, read_config_yaml, MAX_YAML_BYTES};
 
