@@ -39,7 +39,7 @@ The [bounded queue](../../crates/delivery/velox-spool/src/write_budget.rs) accou
 | DEL-03 | Dispatching a critical event cannot discard the normal batch. | [`critical_immediate_does_not_drop_normal_batch`](../../crates/delivery/velox-bridge/src/lib.rs) |
 | DEL-04 | An ambiguous receipt preserves the unknown batch and blocks another automatic attempt. | [`lost_receipt_cannot_clear_the_unknown_batch_or_allow_a_second_send`](../../crates/delivery/velox-spool/tests/delivery.rs) |
 | DEL-05 | Expiry before send retains the payload and blocks automatic replay after restart. | [`expired_before_send_preserves_payload_and_blocks_replay_across_restart`](../../crates/delivery/velox-spool/tests/delivery.rs) |
-| DEL-06 | Failed attempts consume budget until the window resets. | [`window_resets_without_refunding_failed_attempts`](../../crates/delivery/velox-spool/src/write_budget.rs) |
+| DEL-06 | A failed write consumes the attempted bytes until the window resets. | [`window_resets_without_refunding_failed_attempts`](../../crates/delivery/velox-spool/src/write_budget.rs) |
 | DEL-07 | A build without the native backend cannot claim a successful native send. | [`no_native_means_no_success`](../../crates/delivery/velox-zenoh-sys/src/lib.rs) |
 | DEL-08 | A commit receipt must bind to the complete staged batch. | [`commit_profile_requires_one_canonical_receipt_bound_to_the_staged_batch`](../../crates/observability/velox-metrics-exporter/src/http_sink/tests/preflight.rs) |
 

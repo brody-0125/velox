@@ -3,7 +3,7 @@
 English / [한국어](local-spool-write-budgets.ko.md)
 
 The local NDJSON spool can enforce exclusive byte allowances by class
-and a shared write-attempt limit. These limits bound writes from a single
+and a shared limit on bytes attempted per time window. These limits bound writes from a single
 cooperating queue. They do not reserve physical disk blocks or demonstrate
 hardware isolation, Automotive Safety Integrity Level (ASIL) or Quality
 Management (QM) separation.
@@ -27,7 +27,7 @@ across reopens, resident usage is reconstructed from file lengths.
 A queue without write limits keeps the existing append and recovery
 behavior.
 
-The per-instance window starts when a bounded queue is configured.
+The window starts when the caller configures a bounded queue. Each queue instance tracks attempted bytes across both directories.
 `max_attempt_bytes` applies to replacement, rotation, fallback, and
 recovery writes across both directories. It charges the complete
 temporary copy before attempting it and does not refund failed writes.

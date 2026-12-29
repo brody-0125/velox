@@ -27,6 +27,6 @@ flowchart TD
 | DEL-03 | 긴급 이벤트를 즉시 보내도 일반 배치를 유지합니다. | [`critical_immediate_does_not_drop_normal_batch`](../../crates/delivery/velox-bridge/src/lib.rs) |
 | DEL-04 | 영수증이 모호하면 배치를 보존하고 자동 재시도를 차단합니다. | [`lost_receipt_cannot_clear_the_unknown_batch_or_allow_a_second_send`](../../crates/delivery/velox-spool/tests/delivery.rs) |
 | DEL-05 | 전송 전 만료된 데이터는 보관하며 재시작 후에도 자동으로 보내지 않습니다. | [`expired_before_send_preserves_payload_and_blocks_replay_across_restart`](../../crates/delivery/velox-spool/tests/delivery.rs) |
-| DEL-06 | 실패한 시도도 현재 구간의 쓰기 예산에서 차감합니다. | [`window_resets_without_refunding_failed_attempts`](../../crates/delivery/velox-spool/src/write_budget.rs) |
+| DEL-06 | 쓰기에 실패해도 해당 구간이 끝날 때까지 시도한 바이트 수를 예산에 포함합니다. | [`window_resets_without_refunding_failed_attempts`](../../crates/delivery/velox-spool/src/write_budget.rs) |
 | DEL-07 | 네이티브 구현이 없는 빌드는 네이티브 전송에 성공했다고 보고하지 않습니다. | [`no_native_means_no_success`](../../crates/delivery/velox-zenoh-sys/src/lib.rs) |
 | DEL-08 | 커밋 영수증은 준비한 배치 전체와 일치해야 합니다. | [`commit_profile_requires_one_canonical_receipt_bound_to_the_staged_batch`](../../crates/observability/velox-metrics-exporter/src/http_sink/tests/preflight.rs) |
