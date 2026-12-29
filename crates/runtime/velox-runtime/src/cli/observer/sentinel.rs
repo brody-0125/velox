@@ -17,7 +17,10 @@ pub(super) fn record(
             required: false,
             available: false,
         };
-        report_service_state("sentinel", service_state(true, false, &[RING, policy_score]));
+        report_service_state(
+            "sentinel",
+            service_state(true, false, &[RING, policy_score]),
+        );
         let event = json!({
             "event": "wasm_quarantine_observed",
             "frame_seq": frame.frame_seq,
