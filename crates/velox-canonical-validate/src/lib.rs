@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
 mod yaml;
-pub use yaml::{parse_lab_yaml, read_lab_yaml, MAX_YAML_BYTES};
+pub use yaml::{parse_config_yaml, read_config_yaml, MAX_YAML_BYTES};
 
 const FORBIDDEN: &[&str] = &[
     "platform",
@@ -210,7 +210,7 @@ pub fn validate_canonical_model(doc: &Value) -> Result<(), Vec<CanonicalError>> 
 
 /// Parse YAML into the same canonical validation path used by JSON inputs.
 pub fn validate_yaml(input: &str) -> Result<Value, Vec<CanonicalError>> {
-    let doc: Value = parse_lab_yaml(input).map_err(|err| vec![err])?;
+    let doc: Value = parse_config_yaml(input).map_err(|err| vec![err])?;
     validate_canonical_model(&doc)?;
     Ok(doc)
 }

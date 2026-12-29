@@ -5,7 +5,7 @@ numeric v1 replay cannot represent losslessly. It uses independent
 synthetic keys and a versioned schema. It is not a runtime transport,
 device interface, or decision to adopt JSON as an IDL.
 
-Use the [fixture schema](../contracts/typed-observation-lab.v2.json)
+Use the [fixture schema](../contracts/typed-observation.v2.json)
 and [sample records](../examples/typed-observations.v2.jsonl) to reproduce
 the contract. No numeric registry ID or v1 frame layout changes.
 

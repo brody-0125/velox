@@ -2,7 +2,7 @@
 
 The local requirement inventory connects the advisory evidence checks to
 implementation references and review status. It covers the public-safe
-synthetic lab only. It does not substitute for an external specification,
+synthetic replay only. It does not substitute for an external specification,
 independent review, or release authorization.
 
 ## Render a matrix
@@ -11,7 +11,7 @@ Use Python 3.11 or later and Git. From the repository root, run:
 
 ```sh
 python3 scripts/render_requirement_trace.py \
-  --inventory release/examples/lab-requirements.json \
+  --inventory release/examples/runtime-requirements.json \
   --expected-sha "$(git rev-parse HEAD)"
 ```
 
@@ -29,7 +29,7 @@ references. Run:
 
 ```sh
 python3 scripts/render_requirement_trace.py \
-  --inventory release/examples/lab-requirements.json \
+  --inventory release/examples/runtime-requirements.json \
   --expected-sha "$RUN_SHA" \
   --coverage "$COVERAGE_JSON" \
   --archive-ref "$ARCHIVE_REF" \
@@ -53,10 +53,10 @@ can establish a local observation only for the revision and scope it describes.
 
 ## Read the rows
 
-Each row specifies a locally maintained `LAB-REQ` ID, its scope, source
+Each row specifies a locally maintained `VELOX-REQ` ID, its scope, source
 availability, implementation references, verification method, evidence
 reference, derived status, and rationale. The evidence reference uses the
-existing `LAB-EV` identifiers described in the
+existing `VELOX-EV` identifiers described in the
 [Evidence CI guide](evidence-ci.md). These identifiers are distinct from
 externally supplied specification identifiers.
 
@@ -66,16 +66,16 @@ externally supplied specification identifiers.
 | `partially_covered` | The linked check reported a partial observation, such as host-scoped measurements. |
 | `unverified` | No report is supplied, the check did not run, collection failed, or the check is unsupported. |
 | `external_review_required` | The evidence calls for separate review or the requirement is outside the available local source material. |
-| `not_applicable` | The stated requirement does not apply to the synthetic lab. |
+| `not_applicable` | The stated requirement does not apply to the synthetic replay. |
 
 Do not enter a manually assigned status in the inventory. The script derives
 status from the available evidence, and rejects a PASS for a skipped,
-pending, or blocked stage. An external-review or outside-lab row cannot
+pending, or blocked stage. An external-review or out-of-scope row cannot
 become implemented by attaching a local result. A row with
 `source_material: unavailable` does not assert that the row represents a
 verified external requirement.
 
-The bundled inventory is an example of the lab's advisory checks, not a
+The bundled inventory is an example of the runtime's advisory checks, not a
 complete external requirements catalog. Private specifications and their
 identifiers are not included. Add a local reference only after deciding its
 scope and available verification method. Keep missing external material

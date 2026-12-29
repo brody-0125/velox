@@ -22,12 +22,12 @@ async fn main() {
     // A non-loopback address on the namespace's own lo exercises the real
     // off-host gate. Never accept an address or trust root via arguments.
     let _local = TcpListener::bind("192.0.2.3:0").unwrap();
-    let mut identity = fs::read("/run/velox-lab/sender.pem").unwrap();
-    identity.extend(fs::read("/run/velox-lab/sender.key").unwrap());
+    let mut identity = fs::read("/run/velox-runtime/sender.pem").unwrap();
+    identity.extend(fs::read("/run/velox-runtime/sender.key").unwrap());
     let sink = ResilientOtlpHttpSink::new_committing_otlp(
         "https://192.0.2.3:4318/v1/traces",
         3000,
-        &fs::read("/run/velox-lab/ca.pem").unwrap(),
+        &fs::read("/run/velox-runtime/ca.pem").unwrap(),
         &identity,
     )
     .unwrap();

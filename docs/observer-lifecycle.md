@@ -25,6 +25,6 @@ processes or rebind to a new shared-memory generation.
 
 Run `cargo test --locked --offline -p velox-runtime --test lifecycle_cli`
 after fetching locked dependencies to verify the missing-object behavior
-through the actual CLI. The observer state reports only the software-lab
+through the actual CLI. The observer state reports only the software
 process. It does not attest to the health of a vehicle, an external service,
 or a deployment platform.

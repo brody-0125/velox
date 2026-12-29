@@ -1,7 +1,7 @@
 # Synthetic Docker test only. Both ports are on lo inside a network with no uplink.
 extensions:
   file_storage:
-    directory: /queue/lab
+    directory: /queue/replay
     fsync: true
 receivers:
   otlp:
@@ -9,9 +9,9 @@ receivers:
       http:
         endpoint: 127.0.0.1:4318
         tls:
-          cert_file: /collector/lab/input.pem
-          key_file: /collector/lab/input.key
-          client_ca_file: /collector/lab/input-ca.pem
+          cert_file: /collector/replay/input.pem
+          key_file: /collector/replay/input.key
+          client_ca_file: /collector/replay/input-ca.pem
 exporters:
   otlphttp/retention:
     endpoint: https://127.0.0.1:14318
@@ -19,9 +19,9 @@ exporters:
     compression: none
     timeout: 5s
     tls:
-      ca_file: /collector/lab/output-ca.pem
-      cert_file: /collector/lab/output.pem
-      key_file: /collector/lab/output.key
+      ca_file: /collector/replay/output-ca.pem
+      cert_file: /collector/replay/output.pem
+      key_file: /collector/replay/output.key
     sending_queue:
       enabled: true
       storage: file_storage

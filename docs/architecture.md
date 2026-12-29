@@ -2,25 +2,32 @@
 
 Velox maintains a transport-independent canonical registry. The offline replay executable accepts canonical JSON Lines records, adds a local monotonic ingestion timestamp and publishes a validated frame. It does not decode raw CAN or connect to an ECU.
 
-## Laboratory pipeline
+## Default replay
 
-```mermaid
-flowchart LR
-  A[Canonical registry and replay file] --> B[rt_collector]
-  B --> C[POSIX SPMR ring]
-  C --> D[Signal sentinel]
-  C --> E[Metrics exporter]
-  C --> F[Spool writer]
-  C --> G[VSS adapter]
-  C --> H[Local diagnostics]
-  D --> I[Local audit files]
-  E --> I
-  F --> I
-  G --> J[Local JSON Lines]
-  H --> J
-```
+The [quick start](../README.md#quick-start) invokes `velox_runtime sealed`.
+The supervisor validates the entire input and writes one immutable snapshot
+before starting any observer. It passes a descriptor on standard input to
+each child, waits for that child to finish, then starts the next reader.
+Readers keep private cursors. A slow process can delay the next one and
+allow a signal to expire, but cannot overwrite the sealed frames.
 
-The single producer, multiple reader (SPMR) ring lets consumers progress independently. Each reader holds its own lease and cursor. Signal rules and metrics consume the same observations without modifying the payload. The sample executable writes local output only.
+| Process | Output | Purpose |
+| --- | --- | --- |
+| Supervisor | `collector.json` | Published count, IPC mode and clock trust |
+| Signal sentinel | `sentinel.jsonl` | Quality and Wasm rule score |
+| Spool writer | `spool.jsonl` | Local persistence records |
+| Metrics exporter | `metrics.json` | Ingestion age histogram and processed count |
+| Diagnostics | `diag.jsonl` | Canonical observations |
+| VSS adapter | `vss.jsonl` | Projected vehicle signals |
+
+## Named shared memory
+
+The standalone `rt_collector` publishes to a named POSIX single-producer,
+multiple-reader (SPMR) ring. This path supports overlapping processes and
+has different loss semantics from the sealed replay. Each reader holds its
+own lease and cursor. Signal rules and metrics consume the same frames
+without modifying payloads. See [reader lifecycle](observer-lifecycle.md)
+and [wheel speed replay](local-wheel-signal-catalog.md) for examples.
 
 ## Workspace modules
 

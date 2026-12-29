@@ -1,8 +1,8 @@
-# Review acceptance for offline lab evidence
+# Review acceptance for offline replay evidence
 
 Use this checklist to review whether a result from the synthetic observation
-lab supports a particular acceptance criterion. Keep the criterion, the
-observed result, and the evidence scope separate. A passing test or a lab
+runtime supports a particular acceptance criterion. Keep the criterion, the
+observed result, and the evidence scope separate. A passing test or a local
 readiness state does not qualify a target system.
 
 ## Distinguish readiness, data availability, and health
@@ -57,7 +57,7 @@ each reviewed criterion, complete this checklist:
 - [ ] Record the criterion reference, source revision, and scope. If an
   external source is unavailable, record that limitation instead of
   reconstructing the missing requirement.
-- [ ] Identify whether the criterion is a proposed lab assumption, an
+- [ ] Identify whether the criterion is a proposed design assumption, an
   illustrative example, or an approved requirement. Do not assign approval
   based on a test result.
 - [ ] Identify which of resource readiness, data eligibility, service health,
@@ -68,7 +68,7 @@ each reviewed criterion, complete this checklist:
 - [ ] Record the actual result, checked-out revision, and evidence reference
   if the test ran. Otherwise mark it unverified. Do not convert a skipped
   or unavailable check to a pass.
-- [ ] Preserve the scope of the result. A passing synthetic lab check does
+- [ ] Preserve the scope of the result. A passing synthetic replay check does
   not establish an external target criterion.
 
 The [advisory evidence guide](evidence-ci.md) defines the report's local

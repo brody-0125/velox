@@ -2,7 +2,7 @@
 
 ## Test scope
 
-All results in this guide concern the local synthetic laboratory. They do not establish ARM64, hardware-in-the-loop (HIL), or vehicle results. The tables identify the tested revision and verification scope; consult the [local lab CI guide](ci-verification.md) for the workflow configuration.
+All results in this guide concern the local synthetic replay. They do not establish ARM64, hardware-in-the-loop (HIL), or vehicle results. The tables identify the tested revision and verification scope; consult the [runtime CI guide](ci-verification.md) for the workflow configuration.
 
 ### Verified CI snapshot
 
@@ -34,7 +34,7 @@ The [PR #56 verification run](https://github.com/brody-0125/velox/actions/runs/5
 | Synthetic golden comparison and offline replay | Passed |
 | Rust formatting and workspace Clippy | Passed |
 
-The separately executed [generated-reader experiment](observation-idl-review.md#generated-readers-across-languages) compares nine terminal reader combinations and 27 typed relay combinations; it is not part of this ordinary CI run. The [requirements trace](requirement-traceability.md) and [acceptance review](lab-acceptance-review.md) distinguish local implementation evidence from external evidence and unverified criteria. No Full Evidence performance comparison or target qualification is established by this snapshot.
+The separately executed [generated-reader experiment](observation-idl-review.md#generated-readers-across-languages) compares nine terminal reader combinations and 27 typed relay combinations; it is not part of this ordinary CI run. The [requirements trace](requirement-traceability.md) and [acceptance review](runtime-acceptance-review.md) distinguish local implementation evidence from external evidence and unverified criteria. No Full Evidence performance comparison or target qualification is established by this snapshot.
 
 ### Initial local verification baseline
 
@@ -82,7 +82,7 @@ The source profile enables unicast peer transport, disables automatic reconnect,
 Generate a local test fixture with the compiler feature, then test the separate AOT-only binary:
 
 ```bash
-cargo run --locked --offline -p velox-runtime --example build_lab_aot -- ./aot-test-fixture
+cargo run --locked --offline -p velox-runtime --example build_replay_aot -- ./aot-test-fixture
 VELOX_RUNTIME_AOT_FIXTURE="$PWD/aot-test-fixture" \
   cargo test --locked --offline -p velox-runtime --no-default-features --features aot --test aot_runtime -- --ignored
 cargo tree --locked --offline -p velox-runtime --no-default-features --features aot -e normal

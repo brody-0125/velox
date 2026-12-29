@@ -68,7 +68,7 @@ fn replay_frames(
     }
     Ok(frames)
 }
-mod sealed_lab;
+mod sealed_replay;
 fn positive_count(v: &str) -> io::Result<usize> {
     let n = v.parse::<usize>().map_err(io_error)?;
     if n == 0 || n > 1_000_000 {
@@ -141,7 +141,7 @@ fn run_inner(args: &[String]) -> io::Result<()> {
         .map(String::as_str)
         .ok_or_else(|| io_error("expected sentinel|spool|metrics|diag|cleanup"))?;
     if role == "sealed" {
-        return sealed_lab::run(&args[1..]);
+        return sealed_replay::run(&args[1..]);
     }
     if role == "cleanup" {
         if args.len() != 2 {

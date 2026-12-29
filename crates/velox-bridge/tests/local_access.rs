@@ -86,72 +86,72 @@ fn gate(adapter: LocalAdapterConfig) -> LocalServiceGate {
 
 #[test]
 fn registry_requires_matching_provider_and_checks_roles_before_availability() {
-    let mut lab = gate(LocalAdapterConfig::Memory { slots: 2 });
+    let mut bus = gate(LocalAdapterConfig::Memory { slots: 2 });
     use Interface::{Audit, Telemetry};
     assert_eq!(
-        lab.discover(claim(3, OBSERVER), Telemetry),
+        bus.discover(claim(3, OBSERVER), Telemetry),
         Err(AccessError::Unregistered)
     );
     assert_eq!(
-        lab.discover(claim(1, TELEMETRY), Audit),
+        bus.discover(claim(1, TELEMETRY), Audit),
         Err(AccessError::Denied)
     );
     assert_eq!(
-        lab.register(claim(999, TELEMETRY_SINK), Telemetry),
+        bus.register(claim(999, TELEMETRY_SINK), Telemetry),
         Err(AccessError::Denied)
     );
     assert_eq!(
-        lab.register(claim(1, TELEMETRY_SINK), Telemetry),
+        bus.register(claim(1, TELEMETRY_SINK), Telemetry),
         Err(AccessError::Denied)
     );
     assert_eq!(
-        lab.register(claim(4, TELEMETRY_SINK), Audit),
+        bus.register(claim(4, TELEMETRY_SINK), Audit),
         Err(AccessError::Denied)
     );
     assert_eq!(
-        lab.register(claim(1, TELEMETRY), Telemetry),
+        bus.register(claim(1, TELEMETRY), Telemetry),
         Err(AccessError::Denied)
     );
-    lab.register(claim(4, TELEMETRY_SINK), Telemetry).unwrap();
+    bus.register(claim(4, TELEMETRY_SINK), Telemetry).unwrap();
     assert_eq!(
-        lab.register(claim(4, TELEMETRY_SINK), Telemetry),
+        bus.register(claim(4, TELEMETRY_SINK), Telemetry),
         Err(AccessError::AlreadyRegistered)
     );
     for caller in [claim(1, TELEMETRY), claim(3, OBSERVER)] {
         assert_eq!(
-            lab.discover(caller, Telemetry),
+            bus.discover(caller, Telemetry),
             Ok(ServiceDescriptor {
                 interface: Telemetry,
                 provider_role: ProviderRole::TelemetrySink,
             })
         );
     }
-    lab.register(claim(5, AUDIT_SINK), Audit).unwrap();
+    bus.register(claim(5, AUDIT_SINK), Audit).unwrap();
     assert_eq!(
-        lab.discover(claim(2, AUDIT), Audit),
+        bus.discover(claim(2, AUDIT), Audit),
         Ok(ServiceDescriptor {
             interface: Audit,
             provider_role: ProviderRole::AuditSink,
         })
     );
     assert_eq!(
-        lab.discover(claim(4, TELEMETRY_SINK), Telemetry),
+        bus.discover(claim(4, TELEMETRY_SINK), Telemetry),
         Err(AccessError::Denied)
     );
 }
 
 #[test]
 fn publish_derives_interface_and_denial_cannot_submit_or_advance_time() {
-    let mut lab = gate(LocalAdapterConfig::Memory { slots: 2 });
+    let mut bus = gate(LocalAdapterConfig::Memory { slots: 2 });
     let normal = event(NormalTelemetry, 1);
     let audit = event(CriticalAudit, 2);
     assert_eq!(
-        lab.publish(claim(1, TELEMETRY), normal.clone(), 100),
+        bus.publish(claim(1, TELEMETRY), normal.clone(), 100),
         Err(AccessError::Unregistered)
     );
-    lab.register(claim(4, TELEMETRY_SINK), Interface::Telemetry)
+    bus.register(claim(4, TELEMETRY_SINK), Interface::Telemetry)
         .unwrap();
-    lab.register(claim(5, AUDIT_SINK), Interface::Audit)
+    bus.register(claim(5, AUDIT_SINK), Interface::Audit)
         .unwrap();
     for (caller, item) in [
         (claim(1, TELEMETRY), audit.clone()),
@@ -161,31 +161,31 @@ fn publish_derives_interface_and_denial_cannot_submit_or_advance_time() {
         (claim(999, TELEMETRY), normal.clone()),
         (claim(4, TELEMETRY_SINK), normal.clone()),
     ] {
-        assert_eq!(lab.publish(caller, item, 100), Err(AccessError::Denied));
+        assert_eq!(bus.publish(caller, item, 100), Err(AccessError::Denied));
     }
-    assert_eq!(lab.poll(0).unwrap(), None);
-    lab.publish(claim(1, TELEMETRY), normal.clone(), 1).unwrap();
+    assert_eq!(bus.poll(0).unwrap(), None);
+    bus.publish(claim(1, TELEMETRY), normal.clone(), 1).unwrap();
     assert_eq!(
-        lab.publish(claim(1, TELEMETRY), normal.clone(), 1),
+        bus.publish(claim(1, TELEMETRY), normal.clone(), 1),
         Err(AccessError::Admission(AdmissionError::QueueFull))
     );
     assert_eq!(
-        lab.audit_records().last().unwrap().outcome,
+        bus.audit_records().last().unwrap().outcome,
         AuditOutcome::AdmissionRejected
     );
-    lab.publish(claim(2, AUDIT), audit.clone(), 1).unwrap();
+    bus.publish(claim(2, AUDIT), audit.clone(), 1).unwrap();
     for expected in [audit, normal] {
-        let receipt = lab.poll(2).unwrap().unwrap();
+        let receipt = bus.poll(2).unwrap().unwrap();
         assert_eq!(receipt.outcome, SendOutcome::AdapterAccepted);
         assert_eq!(receipt.trace_id, expected.trace_id());
-        assert_eq!(lab.take_memory_event(), Some(expected));
+        assert_eq!(bus.take_memory_event(), Some(expected));
     }
-    assert_eq!(lab.poll(2).unwrap(), None);
+    assert_eq!(bus.poll(2).unwrap(), None);
 }
 
 #[test]
 fn namespace_mismatch_is_denied_before_discovery_or_clock_update() {
-    let mut lab = gate(LocalAdapterConfig::Memory { slots: 2 });
+    let mut bus = gate(LocalAdapterConfig::Memory { slots: 2 });
     for (caller, priority, key, interface) in [
         (
             claim(1, TELEMETRY),
@@ -202,27 +202,27 @@ fn namespace_mismatch_is_denied_before_discovery_or_clock_update() {
     ] {
         let item = with_key(key, priority, 1);
         assert_eq!(
-            lab.publish(caller, item.clone(), 500),
+            bus.publish(caller, item.clone(), 500),
             Err(AccessError::Denied)
         );
         assert_eq!(
-            lab.audit_records().last().unwrap().outcome,
+            bus.audit_records().last().unwrap().outcome,
             AuditOutcome::Denied
         );
         let provider = match interface {
             Interface::Telemetry => claim(4, TELEMETRY_SINK),
             Interface::Audit => claim(5, AUDIT_SINK),
         };
-        lab.register(provider, interface).unwrap();
-        assert_eq!(lab.publish(caller, item, 500), Err(AccessError::Denied));
-        assert_eq!(lab.poll(1).unwrap(), None);
+        bus.register(provider, interface).unwrap();
+        assert_eq!(bus.publish(caller, item, 500), Err(AccessError::Denied));
+        assert_eq!(bus.poll(1).unwrap(), None);
         let allowed = event(priority, 2);
-        lab.publish(caller, allowed.clone(), 1).unwrap();
+        bus.publish(caller, allowed.clone(), 1).unwrap();
         assert_eq!(
-            lab.poll(1).unwrap().unwrap().outcome,
+            bus.poll(1).unwrap().unwrap().outcome,
             SendOutcome::AdapterAccepted
         );
-        assert_eq!(lab.take_memory_event(), Some(allowed));
+        assert_eq!(bus.take_memory_event(), Some(allowed));
     }
 }
 
@@ -247,12 +247,12 @@ fn empty_policy_denies_and_duplicate_principals_fail_closed() {
 
 #[test]
 fn audit_retains_only_bounded_typed_outcomes() {
-    let mut lab = gate(LocalAdapterConfig::Memory { slots: 1 });
-    lab.register(claim(4, TELEMETRY_SINK), Interface::Telemetry)
+    let mut bus = gate(LocalAdapterConfig::Memory { slots: 1 });
+    bus.register(claim(4, TELEMETRY_SINK), Interface::Telemetry)
         .unwrap();
     for _ in 0..129 {
         assert_eq!(
-            lab.publish(claim(694_238, TELEMETRY), event(NormalTelemetry, 123), 0),
+            bus.publish(claim(694_238, TELEMETRY), event(NormalTelemetry, 123), 0),
             Err(AccessError::Denied)
         );
     }
@@ -261,8 +261,8 @@ fn audit_retains_only_bounded_typed_outcomes() {
         interface: Interface::Telemetry,
         outcome: AuditOutcome::Denied,
     };
-    assert_eq!(lab.audit_records().len(), 128);
-    assert!(lab.audit_records().all(|record| *record == expected));
+    assert_eq!(bus.audit_records().len(), 128);
+    assert!(bus.audit_records().all(|record| *record == expected));
     assert_eq!(
         format!("{expected:?}"),
         "AuditRecord { interface: Telemetry, operation: Publish, outcome: Denied }"
@@ -272,21 +272,21 @@ fn audit_retains_only_bounded_typed_outcomes() {
 #[test]
 fn allowed_publish_reaches_only_configured_loopback_and_denied_publish_does_not() {
     let observer = LoopbackObserver::bind().unwrap();
-    let mut lab = gate(LocalAdapterConfig::UdpLoopback {
+    let mut bus = gate(LocalAdapterConfig::UdpLoopback {
         peer: observer.address().unwrap(),
     });
-    lab.register(claim(4, TELEMETRY_SINK), Interface::Telemetry)
+    bus.register(claim(4, TELEMETRY_SINK), Interface::Telemetry)
         .unwrap();
     let item = event(NormalTelemetry, 3);
     assert_eq!(
-        lab.publish(claim(3, OBSERVER), item.clone(), 1),
+        bus.publish(claim(3, OBSERVER), item.clone(), 1),
         Err(AccessError::Denied)
     );
-    assert_eq!(lab.poll(1).unwrap(), None);
+    assert_eq!(bus.poll(1).unwrap(), None);
     assert_eq!(observer.try_receive().unwrap(), None);
-    lab.publish(claim(1, TELEMETRY), item.clone(), 1).unwrap();
+    bus.publish(claim(1, TELEMETRY), item.clone(), 1).unwrap();
     assert_eq!(
-        lab.poll(2).unwrap().unwrap().outcome,
+        bus.poll(2).unwrap().unwrap().outcome,
         SendOutcome::AdapterAccepted
     );
     let deadline = Instant::now() + Duration::from_secs(2);

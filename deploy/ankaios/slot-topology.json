@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "profile": "offline_local_lab",
+  "profile": "offline_local_replay",
   "ipc_abi_revision": 3,
   "ipc_mode": "SPMR",
   "producer": "rt_collector",

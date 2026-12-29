@@ -80,6 +80,12 @@ class EvidenceBundleTest(unittest.TestCase):
                         archive.addfile(info, io.BytesIO(data))
         return out
 
+    def test_pre_rename_generation_stays_verifiable(self):
+        from unittest.mock import patch
+        with patch.object(bundle, "SCOPE", bundle.LEGACY_SCOPE):
+            bundle.package(self.archive, self.sources, self.metadata)
+        self.assertEqual(bundle.verify(self.archive)["scope"], bundle.LEGACY_SCOPE)
+
     def test_v2_cli_roundtrip_determinism_and_reverse_index(self):
         descriptor = self.root / "metadata.json"
         descriptor.write_text(json.dumps(self.metadata))

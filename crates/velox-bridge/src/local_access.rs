@@ -1,6 +1,6 @@
 //! Process-local authorization for the synthetic guarded transport.
 //!
-//! Principal IDs and role assertions are laboratory inputs, not OS identities.
+//! Principal IDs and role assertions are test inputs, not OS identities.
 
 use crate::{
     local_transport::{
@@ -36,7 +36,7 @@ pub enum Role {
     Provider(ProviderRole),
 }
 
-/// An identity asserted by the local laboratory harness. No authentication is performed.
+/// An identity asserted by the local test harness. No authentication is performed.
 #[derive(Clone, Copy)]
 pub struct AssertedPrincipal {
     pub id: NonZeroU32,
@@ -126,7 +126,7 @@ pub struct AuditRecord {
     pub outcome: AuditOutcome,
 }
 
-/// One registry and transport owned by a trusted in-process laboratory harness.
+/// One registry and transport owned by a trusted in-process test harness.
 ///
 /// Registry entries and recent audit records are volatile. This wrapper does not
 /// authenticate loopback peers or authorize other transport API entry points.

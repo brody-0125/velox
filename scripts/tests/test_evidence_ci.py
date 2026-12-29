@@ -73,10 +73,10 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(report["checkout"]["sha"], sha)
             self.assertEqual(report["release_decision"], "HOLD")
             self.assertEqual(report["synthetic_canary"]["synthetic_decisions"], ["ELIGIBLE_FOR_REVIEW", "HOLD"])
-            coverage = report["lab_contract_coverage"]
+            coverage = report["runtime_contract_coverage"]
             self.assertEqual(report["selected_stages"], ["synthetic_canary"])
             self.assertEqual(coverage["schema_version"], 2)
-            self.assertEqual([x["id"] for x in coverage["rows"]], [f"LAB-EV-{i:03}" for i in range(1, 7)])
+            self.assertEqual([x["id"] for x in coverage["rows"]], [f"VELOX-EV-{i:03}" for i in range(1, 7)])
             self.assertEqual([x["status"] for x in coverage["rows"]],
                              ["PASS", "SKIPPED", "SKIPPED", "SKIPPED", "EXTERNAL_REVIEW", "NOT_SUPPORTED"])
             for field in ("rustsec", "benchmarks", "lockfile_inventory"):
@@ -116,7 +116,7 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(ci.main("full", full), 1)
             full_report = json.loads((full / "coverage.json").read_text())
             self.assertEqual(full_report["selected_stages"], list(ci.MODE_STAGES["full"]))
-            scan, bench = full_report["lab_contract_coverage"]["rows"][2:4]
+            scan, bench = full_report["runtime_contract_coverage"]["rows"][2:4]
             self.assertEqual((scan["status"], scan["reason"], scan["stage"], scan["error_type"]),
                              ("ERROR", "collection_error", "download_tool", "TimeoutExpired"))
             self.assertEqual(bench["status"], "ERROR")

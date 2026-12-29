@@ -27,7 +27,7 @@ def fixture(sha):
         "benchmarks": {"status": "MEASURED", "rustc": "rustc 1.100.1"},
         "catalog": {kind: [{"path": f"bench/{kind}.rs", "sha256": "a" * 64}]
                     for kind in ("ring_hot_path", "dictionary_benchmark")},
-        "lab_contract_coverage": {"rows": [{"id": "LAB-EV-004", "status": "PARTIAL", "purpose": "Host only"}]},
+        "runtime_contract_coverage": {"rows": [{"id": "VELOX-EV-004", "status": "PARTIAL", "purpose": "Host only"}]},
     }
 
 
@@ -90,7 +90,7 @@ class ReportTests(unittest.TestCase):
             root = Path(tmp)
             coverage = fixture(NEW)
             coverage["benchmarks"].update(status="ERROR", stage="benchmark", partial_artifact=True)
-            coverage["lab_contract_coverage"]["rows"][0]["reason"] = "<script>alert(1)</script>![x](https://bad.invalid)"
+            coverage["runtime_contract_coverage"]["rows"][0]["reason"] = "<script>alert(1)</script>![x](https://bad.invalid)"
             raw = json.dumps(coverage)
             (root / "coverage.json").write_text(raw)
             (root / "benchmarks.json").write_text(json.dumps(measurements()))
@@ -183,18 +183,26 @@ class ReportTests(unittest.TestCase):
         self.assertIn('width:100.0000%', html)
         self.assertIn("10 bytes", html)
 
+    def test_earlier_contract_status_is_compared_by_id(self):
+        old = fixture(OLD)
+        old.pop("runtime_contract_coverage")
+        old["lab_contract_coverage"] = {"rows": [{"id": "LAB-EV-004", "status": "SKIPPED"}]}
+        sections = report.compose(fixture(NEW), {}, measurements(), (old, measurements(), 77), None, NEW)
+        rows = next(table[1] for title, _, table in sections if title == "Runtime specification coverage")
+        self.assertEqual(rows[0][2:4], ("SKIPPED", "PARTIAL"))
+
     def test_scope_explanations_follow_measured_and_unexecuted_items(self):
         current = fixture(NEW)
-        current["lab_contract_coverage"]["rows"] = [
-            {"id": f"LAB-EV-{number:03}", "status": "PARTIAL" if number == 4 else "PASS"}
+        current["runtime_contract_coverage"]["rows"] = [
+            {"id": f"VELOX-EV-{number:03}", "status": "PARTIAL" if number == 4 else "PASS"}
             for number in range(1, 7)
         ]
         data = measurements()
         current["benchmarks"]["status"] = "MEASURED"
         sections = dict((title, (notes, tab)) for title, notes, tab in
                         report.compose(current, {}, data, None, "no prior run", NEW))
-        self.assertEqual(len(sections["Lab specification coverage"][1][1]), 6)
-        self.assertIn("ELIGIBLE_FOR_REVIEW", sections["Lab specification coverage"][1][1][0][1])
+        self.assertEqual(len(sections["Runtime specification coverage"][1][1]), 6)
+        self.assertIn("ELIGIBLE_FOR_REVIEW", sections["Runtime specification coverage"][1][1][0][1])
         self.assertIn("HIL", sections["Stage outcomes"][1][1][5][1])
         self.assertIn("NOT_RUN", sections["How to read evidence statuses"][1][1][-1][0])
         self.assertIn("one process and one thread", " ".join(sections["Current ring measurements"][0]))
@@ -237,11 +245,18 @@ class ReportTests(unittest.TestCase):
                 return {"workflow_runs": [baseline | {"run_number": 10},
                                         baseline | {"run_number": 9, "head_repository": {"full_name": "fork/demo"}},
                                         baseline | {"run_number": 9, "event": "push"}, baseline]}
-            return {"artifacts": [{"name": "velox-lab-evidence-77-1", "size_in_bytes": 2000, "id": 4, "expired": False}]}
+            return {"artifacts": [{"name": "velox-runtime-evidence-77-1", "size_in_bytes": 2000, "id": 4, "expired": False}]}
         result, reason = history.acquire("full", NEW, env, get, lambda *_: zipped(fixture(OLD), measurements()))
         self.assertIsNone(reason)
         self.assertEqual(result[2], 77)
         self.assertEqual(len(calls), 2)
+        def previous_name(api, path, token):
+            response = get(api, path, token)
+            if "artifacts" in response:
+                response["artifacts"][0]["name"] = "velox-lab-evidence-77-1"
+            return response
+        self.assertIsNotNone(history.acquire("full", NEW, env, previous_name,
+                                            lambda *_: zipped(fixture(OLD), measurements()))[0])
         calls.clear()
         self.assertIsNone(history.acquire("smoke", NEW, env, get)[0])
         self.assertFalse(calls)

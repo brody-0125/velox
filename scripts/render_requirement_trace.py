@@ -1,4 +1,4 @@
-"""Render a local lab review matrix without making a qualification claim."""
+"""Render a local runtime review matrix without making a qualification claim."""
 
 import argparse
 import json
@@ -8,19 +8,19 @@ import subprocess
 import sys
 
 SHA = re.compile(r"[0-9a-f]{40}")
-REFERENCE = re.compile(r"LAB-REQ-[0-9]{3}")
+REFERENCE = re.compile(r"VELOX-REQ-[0-9]{3}")
 STAGES = {
     "smoke": ("synthetic_canary",),
     "refresh": ("synthetic_canary", "lockfile_inventory", "rustsec"),
     "full": ("synthetic_canary", "lockfile_inventory", "rustsec", "benchmarks"),
 }
 CHECKS = {
-    "LAB-EV-001": ("synthetic_canary", {"PASS": "PASS"}),
-    "LAB-EV-002": ("lockfile_inventory", {"COLLECTED": "PASS"}),
-    "LAB-EV-003": ("rustsec", {"NO_FINDINGS": "PASS", "FINDINGS": "EXTERNAL_REVIEW"}),
-    "LAB-EV-004": ("benchmarks", {"MEASURED": "PARTIAL"}),
-    "LAB-EV-005": ("hil", {}),
-    "LAB-EV-006": ("sbom", {}),
+    "VELOX-EV-001": ("synthetic_canary", {"PASS": "PASS"}),
+    "VELOX-EV-002": ("lockfile_inventory", {"COLLECTED": "PASS"}),
+    "VELOX-EV-003": ("rustsec", {"NO_FINDINGS": "PASS", "FINDINGS": "EXTERNAL_REVIEW"}),
+    "VELOX-EV-004": ("benchmarks", {"MEASURED": "PARTIAL"}),
+    "VELOX-EV-005": ("hil", {}),
+    "VELOX-EV-006": ("sbom", {}),
 }
 OUTCOMES = {
     "PASS": "implemented",
@@ -76,7 +76,7 @@ def committed_reference(root, sha, path):
 
 def index_inventory(inventory, root, sha):
     require(inventory.get("schema_version") == 1, "Unsupported inventory schema")
-    require(inventory.get("scope") == "public-safe synthetic lab only", "Unexpected inventory scope")
+    require(inventory.get("scope") == "public-safe synthetic replay only", "Unexpected inventory scope")
     rows = inventory.get("rows")
     require(isinstance(rows, list) and rows, "Empty inventory")
     indexed = {}
@@ -96,18 +96,18 @@ def index_inventory(inventory, root, sha):
                 and len(set(refs)) == len(refs), f"Invalid implementation references: {key}")
         for ref in refs:
             committed_reference(root, sha, ref)
-        if row["scope"] == "local_lab":
+        if row["scope"] == "local_runtime":
             require(row["source_material"] == "available" and refs and evidence in CHECKS,
                     f"Missing local trace references: {key}")
         elif row["scope"] == "external_review":
             require(row["source_material"] in {"available", "unavailable"}
-                    and (evidence is None or evidence in {"LAB-EV-005", "LAB-EV-006"}),
+                    and (evidence is None or evidence in {"VELOX-EV-005", "VELOX-EV-006"}),
                     f"Invalid external references: {key}")
             require(row["source_material"] != "unavailable" or evidence is None,
                     f"Unavailable source cannot map to a check: {key}")
-        elif row["scope"] == "outside_lab":
+        elif row["scope"] == "outside_runtime":
             require(row["source_material"] == "available" and not refs and evidence is None,
-                    f"Outside-lab row cannot claim verification: {key}")
+                    f"Out-of-scope row cannot claim verification: {key}")
         else:
             raise ValueError(f"Unexpected scope: {key}")
         indexed[key] = row
@@ -115,7 +115,7 @@ def index_inventory(inventory, root, sha):
 
 
 def index_evidence(report, sha, root):
-    require(report.get("scope") == "public-safe synthetic lab only"
+    require(report.get("scope") == "public-safe synthetic replay only"
             and report.get("release_decision") == "HOLD", "Unexpected evidence scope")
     checkout = report.get("checkout", {})
     require(checkout.get("status") == "PASS" and checkout.get("sha") == sha,
@@ -127,7 +127,7 @@ def index_evidence(report, sha, root):
     require(selected is not None and report.get("selected_stages") == list(selected)
             and expected_mode.get(checkout.get("event")) == mode,
             "Invalid stage selection or event")
-    coverage = report.get("lab_contract_coverage", {})
+    coverage = report.get("runtime_contract_coverage", {})
     require(coverage.get("schema_version") == 2 and isinstance(coverage.get("rows"), list),
             "Unsupported coverage format")
     indexed = {}
@@ -183,7 +183,7 @@ def build(inventory, report, sha, root, archive_ref=None):
         row["evidence_reason"] = observation["reason"] if observation else None
         row["evidence_revision"] = sha if observation else None
         row["evidence_archive_ref"] = archive_ref if observation else None
-        if row["scope"] == "outside_lab":
+        if row["scope"] == "outside_runtime":
             status = "not_applicable"
         elif row["scope"] == "external_review":
             status = "external_review_required"
@@ -204,7 +204,7 @@ def render_markdown(matrix):
 
     out = ["# Requirements-to-evidence traceability", "",
            f"Source revision: `{matrix['source_revision']}`.",
-           "Scope: synthetic lab only. Release decision: HOLD.", "",
+           "Scope: synthetic replay only. Release decision: HOLD.", "",
            "Run/archive reference (reviewer supplied, not authenticated): "
            + cell(matrix["evidence_archive_ref"]), "",
            "| Requirement | Scope | Source material | Implementation | Verification | Evidence | Status | Rationale |",

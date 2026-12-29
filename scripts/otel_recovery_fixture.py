@@ -11,11 +11,11 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lab_retention as store
-from time_retention_lab import issue, wait_for
+import retention_store as store
+from time_retention_replay import issue, wait_for
 
-ROOT = Path("/backend/lab")
-COLLECTOR = Path("/collector/lab")
+ROOT = Path("/backend/replay")
+COLLECTOR = Path("/collector/replay")
 IN = ROOT / "frontend"
 OUT = ROOT / "downstream"
 N = 64
@@ -199,6 +199,6 @@ if __name__ == "__main__":
     store.require({name for _, name in socket.if_nameindex()} == {"lo"}, "missing isolation")
     {"serve": serve, "ready": lambda: wait_for((ROOT / "ready").exists, "fixtures"),
      "observe": observe, "submit": submit, "release": lambda: (ROOT / "online").touch(),
-     "inspect": lambda: print(json.dumps(inventory(Path("/queue/lab")))),
-     "restore": lambda: print(json.dumps(recover(Path("/queue/lab"), Path("/restored/lab"), sys.argv[2]))),
+     "inspect": lambda: print(json.dumps(inventory(Path("/queue/replay")))),
+     "restore": lambda: print(json.dumps(recover(Path("/queue/replay"), Path("/restored/replay"), sys.argv[2]))),
      "verify": verify}[sys.argv[1]]()

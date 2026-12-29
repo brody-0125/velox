@@ -109,10 +109,10 @@ def document(image_id, revision, created, build, lock, status, files):
     debs = installed(status)
     image = package(IMAGE, "velox-offline-aot-linux-amd64", revision)
     image["checksums"] = [checksum(image_id)]
-    image["comment"] = "SHA256 is the immutable local Docker image ID reported by image inspect. Offline lab only."
+    image["comment"] = "SHA256 is the immutable local Docker image ID reported by image inspect. Offline replay only."
     doc = {
         "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
-        "name": f"velox-lab-{revision}", "documentNamespace": f"https://spdx.org/spdxdocs/velox-{image_id}",
+        "name": f"velox-runtime-{revision}", "documentNamespace": f"https://spdx.org/spdxdocs/velox-{image_id}",
         "creationInfo": {"created": created, "creators": ["Tool: velox-image-evidence-1"]},
         "documentDescribes": [IMAGE], "packages": [image], "files": [], "relationships": [],
         "comment": ("Normal target libraries observed in release compiler artifacts, installed Debian packages "

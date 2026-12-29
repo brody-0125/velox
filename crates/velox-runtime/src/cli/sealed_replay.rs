@@ -1,4 +1,4 @@
-//! Finite lab supervisor. No shared writable metadata or named segment.
+//! Finite replay supervisor. No shared writable metadata or named segment.
 use super::{io_error, replay_frames};
 use serde_json::json;
 use std::{

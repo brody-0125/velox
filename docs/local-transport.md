@@ -1,6 +1,6 @@
 # Verify local transport admission
 
-The opt-in `velox_bridge::local_transport` module routes guarded, read-only lab
+The opt-in `velox_bridge::local_transport` module routes guarded, read-only
 events to an in-memory adapter or an IPv4 UDP loopback observer. Both adapters
 accept the same event type. The existing bridge, Zenoh, and OTLP paths are
 unchanged.
@@ -28,7 +28,7 @@ adapter received.
 ## Interpret limits and receipts
 
 Each priority class has its own queue slot limit and fixed-window admission
-byte budget. The budget includes the lab framing, key, and payload bytes,
+byte budget. The budget includes the transport framing, key, and payload bytes,
 not UDP or IP headers. It resets when the monotonic clock crosses a window
 boundary. Sending, failing, or expiring a queued event does not refund
 admission bytes. This limits admission per window, not transmission rate;

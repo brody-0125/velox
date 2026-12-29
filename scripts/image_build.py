@@ -36,8 +36,8 @@ def source_hash(files):
 
 
 INPUTS = ("Cargo.toml", "Cargo.lock", "crates", "canonical_model", "adapters", "examples",
-          "Dockerfile", "scripts/image_build.py", "deploy/container/run-aot-lab.sh",
-          "deploy/container/lab-aot.sha256")
+          "Dockerfile", "scripts/image_build.py", "deploy/container/run-aot-replay.sh",
+          "deploy/container/replay-aot.sha256")
 
 
 def build_inputs():
@@ -117,7 +117,7 @@ def main():
     report = {"schema": 1, "target": host, "profile": "release", "rustc": rustc.splitlines()[0],
               "source_sha256": inputs, "lock_sha256": sha(Path("Cargo.lock").read_bytes()),
               "graphs": {root: build(root, host, packages) for root in ROOTS}}
-    Path("/lab-build.json").write_bytes(canonical(report))
+    Path("/runtime-build.json").write_bytes(canonical(report))
 
 
 if __name__ == "__main__":

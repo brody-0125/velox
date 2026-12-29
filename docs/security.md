@@ -1,15 +1,15 @@
 # Security boundaries and known gaps
 
-Velox is designed to exercise observation boundaries in a local laboratory. It is not a qualified vehicle operating system, and production use requires a separate safety and security assessment.
+Velox is designed to exercise observation boundaries in a local runtime. It is not a qualified vehicle operating system, and production use requires a separate safety and security assessment.
 
-## Enforced laboratory boundaries
+## Enforced runtime boundaries
 
 - The finite collector reads canonical replay files. The registry and projection overlay share a [bounded YAML profile](contracts.md#registry-and-projection-yaml).
 - The signal sentinel gives a guest no WASI, host imports or vehicle-control API.
 - The host applies fuel, memory and epoch interruption limits. A trapped guest is quarantined; no vehicle rollback or reboot occurs.
 - [Guarded egress](guarded-egress.md) accepts only telemetry or audit subjects and unambiguous JSON. Remote sends require time trust for every observation. Native Zenoh-pico also checks current session trust and allows TCP loopback only.
 - The HTTP exporter stages the entire batch before transfer. A bounded JSON receipt retires it atomically. Off-host requests require mutual TLS and measured time evidence.
-- The [Linux lab](software-boundaries.md) uses sealed replay by default and provides an opt-in service gate bound to live child processes.
+- The [Linux runtime](software-boundaries.md) uses sealed replay by default and provides an opt-in service gate bound to live child processes.
 - Offline release evidence requires signature, artifact hash, compatibility and replay validation before inspection. It never installs the artifact.
 - Local canary evaluation produces a recommendation for review. It never selects vehicles, advances a release ring or pushes a deployment.
 
@@ -24,7 +24,7 @@ The local AOT fixture generator uses a publicly known test signing key. Do not a
 | Spool | HTTP receipts and pending attempts survive restart on the primary filesystem. The [local restoration tests](time-retention.md#restore-and-reconcile) check pinned backups and compare sender and receiver records. Production storage, independent checkpoint custody and exactly-once delivery remain unproven. |
 | Transport | No production authenticated Zenoh or cellular path, no SOME/IP/DDS, no live KUKSA broker. |
 | Trust and privacy | The synthetic gate and loopback examples accept harness inputs. The Linux gate pins local processes. Field sensor identity, compromised peers and free-text privacy remain outside its scope. |
-| Release | [Signed image evidence](image-evidence.md) uses an ephemeral lab key. HSM trust, field key rotation, secure boot and deployment authority remain external. |
+| Release | [Signed image evidence](image-evidence.md) uses an ephemeral test key. HSM trust, field key rotation, secure boot and deployment authority remain external. |
 | Safety | No ASIL qualification, safety MCU, physical fault isolation or real-time deadline assurance. |
 
 The examples do not contain proprietary signal definitions, vehicle identifiers, raw video, private production keys or actual field evidence. A source-derived requirements gap assessment should stay separate from a public-safe implementation repository.

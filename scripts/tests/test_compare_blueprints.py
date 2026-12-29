@@ -90,7 +90,7 @@ class CompareTests(unittest.TestCase):
         self.after["catalog"]["profile_version"] = "1.1"
         self.after_profile["profile_version"] = "1.1"
         self.after_profile["observations"][0].update(value_type="float64", unit="kelvin",
-                                                    implementation="synthetic_lab_candidate")
+                                                    implementation="synthetic_replay_candidate")
         row = self.find(self.compare(), "capabilities", "ambient")
         self.assertIn("type_or_unit_change", row["facets"])
         self.assertIn("implementation_change", row["facets"])

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package or verify offline lab evidence; not a regulatory submission."""
+"""Package or verify offline replay evidence; not a regulatory submission."""
 import argparse
 from datetime import date
 import gzip
@@ -15,7 +15,8 @@ MAX_TOTAL = 128 * 1024 * 1024
 MAX_METADATA = 1024 * 1024
 MAX_FILES = 512
 MAX_TAR = MAX_TOTAL + 4 * MAX_METADATA
-SCOPE = "offline_lab_evidence_only"
+SCOPE = "offline_replay_evidence_only"
+LEGACY_SCOPE = "offline_lab_evidence_only"
 MANIFEST = "manifest.json"
 
 
@@ -149,10 +150,10 @@ def metadata_and_index(metadata, filenames):
     return {**metadata, "checks": sorted(checks, key=lambda c: c["id"])}, index
 
 
-def build_manifest(entries, metadata=None):
+def build_manifest(entries, metadata=None, *, legacy=False):
     manifest = {
         "schema_version": 1,
-        "scope": SCOPE,
+        "scope": LEGACY_SCOPE if legacy else SCOPE,
         "regulatory_submission": False,
         "files": [
             {"name": name, "size": len(data), "sha256": digest(data)}
@@ -248,7 +249,8 @@ def read_bundle(path):
     metadata = manifest.get("metadata")
     if version == 2 and metadata is None:
         raise ValueError("missing version 2 metadata")
-    expected = build_manifest(entries, metadata if version == 2 else None)
+    expected = build_manifest(entries, metadata if version == 2 else None,
+                              legacy=manifest.get("scope") == LEGACY_SCOPE)
     if canonical(manifest) != canonical(expected):
         raise ValueError("manifest does not match bundle contents, trace index or generation ID")
     return expected

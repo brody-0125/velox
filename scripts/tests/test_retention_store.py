@@ -14,11 +14,11 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import lab_retention as store
+import retention_store as store
 import otel_recovery_fixture as queue
 import retention_calendar as calendar
-import test_otel_recovery as docker_lab
-import time_retention_lab as lab
+import test_otel_recovery as docker_recovery
+import time_retention_replay as probe
 
 
 def item(index, state="http-accepted"):
@@ -51,11 +51,11 @@ class RetentionTests(unittest.TestCase):
         return archive.retain(store.delivery_id(raw), raw, self.peer)
 
     def test_soak_watchdog_preserves_uncertainty_without_retry(self):
-        stopped = subprocess.TimeoutExpired("retention_probe", lab.SOAK_WATCHDOG)
-        with patch.object(lab, "OUT", self.base, create=True), patch.object(lab, "send", side_effect=stopped) as send:
+        stopped = subprocess.TimeoutExpired("retention_probe", probe.SOAK_WATCHDOG)
+        with patch.object(probe, "OUT", self.base, create=True), patch.object(probe, "send", side_effect=stopped) as send:
             with self.assertRaises(subprocess.TimeoutExpired):
-                lab.timed_probe(144, True)
-            send.assert_called_once_with(144, recheck=True, timeout=lab.SOAK_WATCHDOG)
+                probe.timed_probe(144, True)
+            send.assert_called_once_with(144, recheck=True, timeout=probe.SOAK_WATCHDOG)
         self.assertEqual(json.loads((self.base / "interrupted.json").read_bytes()), {
             "sequence": 144, "error": "TimeoutExpired", "automatic_replay": False,
             "requires_reconciliation": True, "release": "HOLD"})
@@ -83,8 +83,8 @@ class RetentionTests(unittest.TestCase):
         def observe(running, count, elapsed):
             readings = iter([dict(active_ns=0, boottime_ns=0, refusals=1),
                              dict(active_ns=elapsed, boottime_ns=elapsed, refusals=count)])
-            with patch.object(docker_lab.time, "sleep"):
-                return docker_lab.observe_interval(lambda _: json.dumps(next(readings)), 10, running)
+            with patch.object(docker_recovery.time, "sleep"):
+                return docker_recovery.observe_interval(lambda _: json.dumps(next(readings)), 10, running)
 
         with self.assertRaisesRegex(RuntimeError, "retries stopped"):
             observe(True, 1, 10**10)
@@ -259,7 +259,7 @@ class RetentionTests(unittest.TestCase):
             pin = archive.snapshot(self.copy)
         original = ledger([one, two])
         journal = self.base / "journal.json"
-        cmd = [sys.executable, str(ROOT / "lab_retention.py"), str(self.copy),
+        cmd = [sys.executable, str(ROOT / "retention_store.py"), str(self.copy),
                "--sha256", pin, "--journal", str(journal)]
         journal.write_bytes(store.canonical(original))
         ok = subprocess.run(cmd, check=True, capture_output=True, timeout=10)

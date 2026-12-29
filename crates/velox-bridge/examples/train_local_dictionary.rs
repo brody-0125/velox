@@ -96,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let report = json!({"scope":"synthetic_local_host","dictionary_bytes":dictionary.len(),"dict_id":id,"dict_sha256":hash,
         "training_seed":0x4b19a7,"holdout_seed":0x9381ad,"training_batches":train.len(),"holdout_batches":holdout.len(),
         "input_bytes":input_bytes,"training_ms":training_ms,"levels":rows});
-    fs::write(dir.join("velox_lab.zdict"), dictionary)?;
+    fs::write(dir.join("velox_replay.zdict"), dictionary)?;
     fs::write(
         dir.join("dictionary-metrics.json"),
         serde_json::to_vec_pretty(&report)?,

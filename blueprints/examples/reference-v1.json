@@ -9,7 +9,7 @@
     "model_year_start": null,
     "model_year_end": null,
     "market": null,
-    "configuration": "lab_reference",
+    "configuration": "synthetic_reference",
     "coverage": "complete"
   },
   "catalog": {

@@ -20,7 +20,7 @@ cargo run --locked --offline -p velox-canonical-validate --bin canonical_validat
 ```
 
 The [SDV observation capability profile](sdv-observation-profile.md) tracks
-standard-derived candidates and existing lab coverage separately from runtime IDs.
+standard-derived candidates and existing runtime coverage separately from runtime IDs.
 
 See the [typed observation contract](typed-observation-contract.md) for
 separately versioned offline fixtures. The v1 collector does not consume them.
@@ -29,7 +29,7 @@ separately versioned offline fixtures. The v1 collector does not consume them.
 
 Use one UTF-8 document per file, up to 1 MiB each. The canonical validator,
 runtime catalog, VSS adapter and normalization example share the same
-reader and parser. The lab accepts explicit mappings and sequences up to
+reader and parser. The runtime accepts explicit mappings and sequences up to
 32 levels deep and 65,536 parser nodes. Duplicate mapping keys, anchors,
 aliases, merge keys, non-finite floats and unsupported tags are rejected. Expand shared
 values explicitly before using a file that relied on anchors or merges.
@@ -55,7 +55,7 @@ Follow the [guarded egress policy](guarded-egress.md) for subject syntax and HTT
 
 Use `GuardedEvent::new` for local staging. A scrubbed observation without trusted time can be staged if it exposes no UTC in `time.ts_utc`. Both `check_egress_plaintext` and `evaluate_remote_egress` require `time.time_trusted=true` for remote use. A later session clock update cannot change this flag.
 
-The native local-lab transport caps one plaintext payload at 1,024 bytes. Its compressed batch wire frame uses this layout:
+The native local-replay transport caps one plaintext payload at 1,024 bytes. Its compressed batch wire frame uses this layout:
 
 | Offset | Size | Field |
 |---|---:|---|

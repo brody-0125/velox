@@ -12,7 +12,7 @@ import time
 OTEL = "otel/opentelemetry-collector-contrib@sha256:e0f565815b2b8e78eb9fdbb80f6190c921ab323aaa8ccceab3255c6d4225f4af"
 PYTHON = "python@sha256:70729b46c69b4f1e97c4822c1af3df53a1476cf5ddc6c087c0c10bc3a5678c2f"
 HERE = Path(__file__).resolve().parent
-CONFIG = HERE.parent / "deploy" / "otel" / "retention-lab.yaml"
+CONFIG = HERE.parent / "deploy" / "otel" / "retention-replay.yaml"
 HELPER = ["python", "-I", "/tests/otel_recovery_fixture.py"]
 
 
@@ -80,10 +80,10 @@ def exercise(hold_seconds=0):
                *mount(keys, "collector"), *mount(storage, "backend"),
                *mount(queue, "queue"), *mount(copy, "restored"),
                PYTHON, "python", "-I", "-c",
-               "import os\nfor p in ('/collector/lab','/backend/lab','/queue/lab','/restored/lab'):\n"
+               "import os\nfor p in ('/collector/replay','/backend/replay','/queue/replay','/restored/replay'):\n"
                " os.mkdir(p,0o700)\n os.chown(p,10001,10001)")
         files = []
-        for name in ("otel_recovery_fixture.py", "lab_retention.py", "time_retention_lab.py"):
+        for name in ("otel_recovery_fixture.py", "retention_store.py", "time_retention_replay.py"):
             files.extend(["--mount", f"type=bind,src={HERE / name},dst=/tests/{name},readonly"])
         host = start("--network=none", *mount(keys, "collector"), *mount(storage, "backend"),
                      *files, PYTHON, *HELPER, "serve")
