@@ -9,6 +9,7 @@ pub struct NsTraceEvent {
 }
 #[repr(align(64))]
 struct Padded<T>(T);
+/// A fixed-capacity queue of timing samples for one producer and one consumer.
 pub struct SpscTraceRing<const N: usize> {
     slots: [AtomicU64; N],
     head: Padded<AtomicUsize>,
@@ -27,6 +28,11 @@ impl<const N: usize> Default for SpscTraceRing<N> {
     }
 }
 impl<const N: usize> SpscTraceRing<N> {
+    /// Creates an empty ring with room for `N` samples.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `N` is zero.
     pub const fn new() -> Self {
         assert!(N > 0);
         Self {
@@ -36,11 +42,38 @@ impl<const N: usize> SpscTraceRing<N> {
             dropped: Padded(AtomicU64::new(0)),
         }
     }
+    /// Borrows the ring as a producer and a consumer. You can split it again
+    /// after the last use of both handles.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use velox_metrics_ns::SpscTraceRing;
+    ///
+    /// let mut ring = SpscTraceRing::<2>::new();
+    /// let (mut producer, mut consumer) = ring.split();
+    /// assert!(producer.push_packed(7, 13));
+    /// assert_eq!(consumer.drain_up_to(1), vec![(7, 13)]);
+    /// ```
+    ///
+    /// Using the first producer after a second split would overlap two
+    /// mutable borrows of the ring (E0499).
+    ///
+    /// ```compile_fail
+    /// use velox_metrics_ns::SpscTraceRing;
+    ///
+    /// let mut ring = SpscTraceRing::<2>::new();
+    /// let (mut producer, _) = ring.split();
+    /// let _second_pair = ring.split();
+    /// assert!(producer.push_packed(7, 13));
+    /// ```
     pub fn split(&mut self) -> (TraceProducer<'_, N>, TraceConsumer<'_, N>) {
         (TraceProducer { ring: self }, TraceConsumer { ring: self })
     }
 }
 impl<const N: usize> TraceProducer<'_, N> {
+    /// Records a stage and a duration in nanoseconds. A full ring or a duration
+    /// wider than 48 bits increments the drop count and returns `false`.
     pub fn push_packed(&mut self, stage: u16, delta: u64) -> bool {
         let r = self.ring;
         let h = r.head.0.load(Ordering::Relaxed);
@@ -56,9 +89,11 @@ impl<const N: usize> TraceProducer<'_, N> {
     }
 }
 impl<const N: usize> TraceConsumer<'_, N> {
+    /// Returns the cumulative count of rejected samples.
     pub fn dropped(&self) -> u64 {
         self.ring.dropped.0.load(Ordering::Relaxed)
     }
+    /// Removes up to `max` pairs of stage ID and duration in nanoseconds, oldest first.
     pub fn drain_up_to(&mut self, max: usize) -> Vec<(u16, u64)> {
         let r = self.ring;
         let mut out = Vec::new();
