@@ -2,7 +2,7 @@
 
 [English](README.md) / 한국어
 
-[실행기](../../scripts/embedded_contract.py)는 Signal Provider, Measurement Quality와 임베디드 테스트에서 공유할 출처와 전달 순서를 고정한다. 공급자는 채널과 단위를 변환하고 런타임은 순서·신선도·복구를 판정한다. 두 파일은 합성 입력이다. 보드와 Ariel OS 프로세스 실행은 후속 검증 대상이다.
+[실행기](../../scripts/embedded_contract.py)는 Signal Provider, Measurement Quality와 임베디드 테스트에서 공유할 출처와 전달 순서를 고정한다. 공급자는 채널과 단위를 변환하고 런타임은 순서·신선도·복구를 판정한다. 두 파일은 합성 입력이다. Ariel OS Native 프로세스 검증은 아래에서 별도로 실행한다. 실제 보드는 사용하지 않는다.
 
 ## 실행
 
@@ -35,3 +35,12 @@ UTF-8 JSONL 첫 행의 measurement-replay/1 헤더에 레지스트리 1.1, 프�
 
 - [재시작](restart.jsonl) E09·E18에서 A/3은 12.5 m/s를 공개한다. B/1부터 복구를 다시 시작한다. A/4가 늦게 도착해도 1/3을 유지한다. B/3에서 8 m/s를 공개한다. 220 ms의 tick은 TTL 100 ms 경계에 해당한다. 1 ns 뒤의 중복은 입력 판정이 중복이고 조회 결과는 만료다.
 - [측정 불가](withdrawal.jsonl) E13에서 지면 속도는 12.5 m/s, 편차는 0.3 m/s다. 4번에서 기존 값을 지우고 7번에서 정상 표본 3개로 복구한다. 4~6번에는 숫자와 점수를 공개하지 않는다.
+
+## Native 송신기
+
+Linux x86-64에서 Rust 1.100.1, laze 0.1.39, Ninja를 준비한다.
+ariel-os/ariel-os를 00b3173a5c2bdb04f1f416473c759adb948e1cf5로 체크아웃한다.
+새 출력 경로로 `bash tests/embedded/build-native.sh /path/to/ariel-os /tmp/velox-eit`를
+실행한 뒤 `python3 tests/embedded/smoke.py /tmp/velox-eit`를 실행한다.
+Native 태스크가 표준 입력을 받아 합성 GroundSpeed를 생성한다. 실제 Ariel OS Sample의
+측정 오차, 일시 불가, 채널 비활성을 검사한다. 물리 GNSS는 사용하지 않는다.
