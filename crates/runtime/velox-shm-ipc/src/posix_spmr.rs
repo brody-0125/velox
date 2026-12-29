@@ -64,6 +64,7 @@ fn name_c(name: &str) -> Result<CString, RingError> {
     CString::new(name).map_err(|_| RingError::InvalidLayout)
 }
 fn control_len() -> Result<usize, RingError> {
+    // SAFETY: _SC_PAGESIZE is a Linux sysconf selector with no pointer arguments.
     let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
         .map_err(|_| RingError::InvalidLayout)?;
     if !page.is_power_of_two() || page < size_of::<Header>() || page < align_of::<AtomicFrame>() {
@@ -92,6 +93,7 @@ fn lock(fd: &OwnedFd, offset: i64, kind: libc::c_short) -> Result<(), RingError>
         l_len: 1,
         l_pid: 0,
     };
+    // SAFETY: F_OFD_SETLK takes a pointer to a live flock. Both l and fd outlive the call.
     let rc = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_OFD_SETLK, &mut l as *mut _) };
     if rc == 0 {
         return Ok(());
@@ -112,19 +114,23 @@ fn open(name: &CString, create: bool, writable: bool) -> Result<OwnedFd, RingErr
     if create {
         flags |= libc::O_CREAT | libc::O_EXCL
     }
+    // SAFETY: name is a NUL-terminated CString borrowed for this call.
     let fd = unsafe { libc::shm_open(name.as_ptr(), flags, 0o600) };
     if fd < 0 {
         return Err(io::Error::last_os_error().into());
     }
-    // The successful call owns a fresh descriptor.
+    // SAFETY: shm_open returned a fresh nonnegative descriptor. Transfer it once to OwnedFd.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 fn checked_stat(fd: &OwnedFd) -> Result<libc::stat, RingError> {
     let mut status = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: fd stays open and status provides aligned, writable space for one stat.
     if unsafe { libc::fstat(fd.as_raw_fd(), status.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error().into());
     }
+    // SAFETY: fstat succeeded and initialized the stat fields.
     let s = unsafe { status.assume_init() };
+    // SAFETY: geteuid takes no arguments and has no caller preconditions.
     if s.st_uid != unsafe { libc::geteuid() }
         || s.st_mode & 0o077 != 0
         || s.st_mode & libc::S_IFMT != libc::S_IFREG
@@ -141,6 +147,9 @@ impl Mapping {
     fn map(fd: &OwnedFd, len: usize, offset: usize, writable: bool) -> Result<Self, RingError> {
         let protection = libc::PROT_READ | if writable { libc::PROT_WRITE } else { 0 };
         let offset = libc::off_t::try_from(offset).map_err(|_| RingError::InvalidLayout)?;
+        // SAFETY: Callers size the object with ftruncate or check its length with fstat.
+        // The live fd covers this region starting at offset zero or one page. Peers
+        // must keep the object at that size for the lifetime of every mapping.
         let ptr = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
@@ -155,24 +164,34 @@ impl Mapping {
             return Err(io::Error::last_os_error().into());
         }
         let Some(ptr) = NonNull::new(ptr.cast::<u8>()) else {
+            // SAFETY: A successful mapping at address zero still needs unmapping.
             unsafe { libc::munmap(ptr, len) };
             return Err(RingError::InvalidLayout);
         };
         if !(ptr.as_ptr() as usize).is_multiple_of(align_of::<Header>()) {
+            // SAFETY: No Mapping owns this region yet. Release the original address and length.
             unsafe { libc::munmap(ptr.as_ptr().cast(), len) };
             return Err(RingError::InvalidLayout);
         }
         Ok(Self { ptr, len })
     }
     fn header(&self) -> &Header {
+        // SAFETY: control_len and map check the control page's size and alignment.
+        // Header contains only u64 and atomic words, valid even before checking magic.
+        // The init lock excludes initialization during attach. Peers must leave the
+        // plain fields immutable, and the borrow ends before unmapping.
         unsafe { &*self.ptr.as_ptr().cast::<Header>() }
     }
     fn slots(&self, cap: usize) -> &[AtomicFrame] {
-        // The payload mapping has exactly cap initialized AtomicFrame slots.
+        // SAFETY: size bounds cap and attach checks the exact payload length. The
+        // creator initializes all slots before releasing the init lock. AtomicFrame
+        // shares Header's alignment. The slice borrows one live mapping, and peers
+        // must access these slots only through atomics.
         unsafe { std::slice::from_raw_parts(self.ptr.as_ptr().cast::<AtomicFrame>(), cap) }
     }
     fn initialize_header(&mut self, cap: usize, len: usize, overwrite: bool) {
-        // Only the exclusive creator initializes mappings, under the init lock.
+        // SAFETY: The creator holds the exclusive init lock and owns a writable
+        // control page checked for Header size and alignment by control_len and map.
         unsafe {
             self.ptr
                 .as_ptr()
@@ -181,6 +200,8 @@ impl Mapping {
         };
     }
     fn initialize_slots(&mut self, cap: usize) {
+        // SAFETY: Under the exclusive init lock, create_mode maps exactly cap
+        // writable slots. The page-aligned base and each stride align AtomicFrame.
         unsafe {
             let slots = self.ptr.as_ptr().cast::<AtomicFrame>();
             for i in 0..cap {
@@ -191,6 +212,8 @@ impl Mapping {
 }
 impl Drop for Mapping {
     fn drop(&mut self) {
+        // SAFETY: This Mapping owns the original mmap range. No derived borrow
+        // survives Drop, including when a later construction step fails.
         unsafe { libc::munmap(self.ptr.as_ptr().cast(), self.len) };
     }
 }
@@ -217,6 +240,7 @@ impl PosixSpmrMapping {
         let fd = open(&name, true, true)?;
         let result = (|| {
             lock(&fd, INIT_LOCK, libc::F_WRLCK as _)?;
+            // SAFETY: This is the fresh writable descriptor, before any mappings exist.
             if unsafe { libc::ftruncate(fd.as_raw_fd(), len as libc::off_t) } != 0 {
                 return Err(io::Error::last_os_error().into());
             }
@@ -236,6 +260,7 @@ impl PosixSpmrMapping {
             })
         })();
         if result.is_err() {
+            // SAFETY: The creator's CString remains live through cleanup of the name.
             unsafe { libc::shm_unlink(name.as_ptr()) };
         }
         result
@@ -456,6 +481,7 @@ impl PosixSpmrMapping {
         for i in 0..crate::MAX_CONSUMERS {
             lock(&fd, 2 + i as i64, libc::F_WRLCK as _)?;
         }
+        // SAFETY: n stays NUL-terminated and live while the init and role locks are held.
         if unsafe { libc::shm_unlink(n.as_ptr()) } != 0 {
             return Err(io::Error::last_os_error().into());
         }
@@ -483,14 +509,16 @@ mod tests {
             let fd = open(&cname, true, true).unwrap();
             let old_len = payload_offset + cap * size_of::<AtomicFrame>();
             assert_eq!(
+                // SAFETY: The fixture owns a fresh writable fd with no mappings yet.
                 unsafe { libc::ftruncate(fd.as_raw_fd(), old_len as libc::off_t) },
                 0
             );
             let mapping = Mapping::map(&fd, old_len, 0, true).unwrap();
             let mut marker = Header::new(cap, old_len, true);
             marker.magic = magic;
-            // The fixture owns this fresh object and initializes only the
-            // common header prefix, not the new generation fields.
+            // SAFETY: The stack marker and fresh mapping are disjoint. The prefix
+            // ends before the slots. Both historical offsets align AtomicFrame,
+            // and old_len reserves space for every slot.
             unsafe {
                 std::ptr::copy_nonoverlapping(
                     std::ptr::from_ref(&marker).cast::<u8>(),
