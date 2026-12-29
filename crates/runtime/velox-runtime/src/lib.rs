@@ -11,6 +11,7 @@ use std::{
 use velox_shm_ipc::TracedCanonicalFrame;
 use velox_wasm_host::{ModuleHealth, PooledWasmHost};
 
+mod provider;
 pub mod subscription;
 
 pub const MAX_CONFIG: usize = 1024 * 1024;
@@ -36,12 +37,15 @@ pub fn io_error(e: impl std::fmt::Debug) -> io::Error {
 #[derive(Clone, Debug)]
 struct Signal {
     name: String,
+    unit: String,
+    value_type: String,
     min: f64,
     max: f64,
     ttl_ns: u64,
 }
 pub struct Catalog {
     signals: BTreeMap<u32, Signal>,
+    registry_version: String,
 }
 impl Catalog {
     pub fn load(path: &Path) -> io::Result<Self> {
@@ -67,6 +71,8 @@ impl Catalog {
             )
             .map_err(io_error)?;
             let signal = Signal {
+                unit: s["unit"].as_str().unwrap_or_default().into(),
+                value_type: s["value_type"].as_str().unwrap_or_default().into(),
                 name: s["canon_signal"]
                     .as_str()
                     .ok_or_else(|| io_error("signal name"))?
@@ -86,7 +92,10 @@ impl Catalog {
                 return Err(io_error("duplicate or zero signal_id"));
             }
         }
-        Ok(Self { signals })
+        Ok(Self {
+            signals,
+            registry_version: doc["signal_registry_version"].as_str().unwrap().into(),
+        })
     }
     pub fn contains(&self, id: u32) -> bool {
         self.signals.contains_key(&id)

@@ -42,31 +42,9 @@ fn replay_frames(
     let catalog = Catalog::load(Path::new(yaml))?;
     let bytes = read_limited(Path::new(path), MAX_REPLAY)?;
     let nonce = nonce.parse::<u64>().map_err(io_error)?;
-    if nonce == 0 {
-        return Err(io_error("zero boot nonce"));
-    }
-    // Validate the entire finite input before creating a shared-memory object.
-    let mut records = Vec::new();
-    for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-        let r: ReplayRecord = serde_json::from_slice(line)?;
-        let (v, q) = catalog.normalize(r.signal_id, r.value, r.quality)?;
-        if records.len() >= limit {
-            return Err(io_error("record count exceeds limit"));
-        }
-        records.push((r.signal_id, v, q));
-    }
-    if records.is_empty() {
-        return Err(io_error("empty replay"));
-    }
-    let mut frames = Vec::with_capacity(records.len());
-    for (i, (id, value, quality)) in records.into_iter().enumerate() {
-        let now = VehicleOsAdapter::read_boottime_ns().map_err(io_error)?;
-        let frame =
-            TracedCanonicalFrame::new_root(nonce, (i + 1) as u64, now, id, value, quality, false)
-                .map_err(io_error)?;
-        frames.push(frame);
-    }
-    Ok(frames)
+    crate::provider::prepare(&catalog, crate::provider::jsonl(&bytes), nonce, limit, || {
+        VehicleOsAdapter::read_boottime_ns().map_err(io_error)
+    })
 }
 mod sealed_replay;
 fn positive_count(v: &str) -> io::Result<usize> {
