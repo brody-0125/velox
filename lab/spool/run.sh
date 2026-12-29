@@ -4,7 +4,17 @@ export CARGO_INCREMENTAL=0
 e=crates/observability/velox-metrics-exporter
 s=crates/delivery/velox-spool
 top="$PWD"
-export CARGO_TARGET_DIR="$top/target"
+work=$(mktemp -d)
+cleanup() {
+  for name in base p0 p1; do
+    if [[ -f "$work/$name/.git" ]]; then
+      git -C "$top" worktree remove --force "$work/$name"
+    fi
+  done
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+export CARGO_TARGET_DIR="$work/target"
 for version in base p0 p1; do
   echo "BUILD $version"
   case "$version" in
@@ -12,8 +22,8 @@ for version in base p0 p1; do
     p0) sha=46148ff3c0df835cc51f03aa3b75c6823786c9e5 ;;
     p1) sha=976ed67524cd2b3b1f2feabc975a8f7d185565a6 ;;
   esac
-  git worktree add --detach "$top/rev-$version" "$sha"
-  cd "$top/rev-$version"
+  git worktree add --detach "$work/$version" "$sha"
+  cd "$work/$version"
   test "$(git rev-parse HEAD)" = "$sha"
   cargo fmt --check -p velox-spool -p velox-metrics-exporter
   sha256sum "$e"/src/http_sink.rs "$s"/src/{lib,delivery,write_budget}.rs
@@ -28,14 +38,15 @@ for version in base p0 p1; do
   ' _ "$root" "$bin"
   rmdir "$root"
   sed -i 's/tokio.workspace = true/tokio = { workspace = true, features = ["sync"] }/' "$e"/Cargo.toml
-  # Configure only the harness. No replacement of the code under test.
+  # Instrument the real queue and sink only after testing the unmodified revision.
+  python3 "$top/lab/spool/instrument.py" "$version"
   if [[ $version == base ]]; then
     sed -e 's/cfg(not(writer))/cfg(all())/g' -e 's/cfg(writer)/cfg(any())/g' "$top/lab/spool/load.rs" > "$e"/examples/spool_load.rs
   else
     sed -e 's/cfg(not(writer))/cfg(any())/g' -e 's/cfg(writer)/cfg(all())/g' "$top/lab/spool/load.rs" > "$e"/examples/spool_load.rs
   fi
   cargo build -q --locked --release -p velox-metrics-exporter --example spool_load
-  cp "$top/target/release/examples/spool_load" "$top/bench-$version"
+  cp "$CARGO_TARGET_DIR/release/examples/spool_load" "$work/bench-$version"
   cd "$top"
 done
-python3 lab/spool/run.py | tee results.txt
+python3 lab/spool/run.py "$work" | tee results.txt
