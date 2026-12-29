@@ -162,3 +162,12 @@ cargo tree --locked --offline -p velox-runtime -e normal
 The reverse tree identifies downstream users of the spool. The forward tree shows normal runtime dependencies. Neither includes development-only edges. Run the [workspace checks](../README.md#verification) when shared contracts, features or public APIs change.
 
 When adding or moving a package, update its section here and its link in the [architecture index](architecture.md#workspace-modules). Keep behavioral guarantees and benchmark results in their linked guides.
+
+### Measurement replay source map
+
+The [contract](measurement-replay.md) links the example and shared fixtures.
+The [receiver](../crates/runtime/velox-runtime/src/measurement/replay.rs)
+decodes [source records](../crates/runtime/velox-runtime/src/measurement/wire.rs),
+checks [session admission](../crates/runtime/velox-runtime/src/measurement/session.rs)
+and projects [stream views](../crates/runtime/velox-runtime/src/measurement/stream.rs).
+The existing subscription owns ordering, freshness and recovery.

@@ -35,3 +35,6 @@ cargo test --locked --offline -p velox-spool
 cargo tree --locked --offline -e normal -i velox-spool --workspace
 cargo tree --locked --offline -p velox-runtime -e normal
 ```
+
+[측정 재생 계약](measurement-replay.ko.md)과 [소스 위치](package-layout.md#measurement-replay-source-map)에서
+입력 해석, 세션 관리, 구독과 상태 출력의 책임을 확인할 수 있습니다.

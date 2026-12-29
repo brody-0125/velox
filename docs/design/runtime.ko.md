@@ -40,3 +40,10 @@ Wasm 호스트의 기본 한도는 연료 1,000,000단위, 메모리 32페이지
 | RUN-04 | 다시 불러오기에 실패하면 활성 인스턴스를 유지합니다. | [`normal_pooled_and_failed_reload_preserves_instance`](../../crates/runtime/velox-wasm-host/src/pooled_host.rs) |
 | RUN-05 | 실행 오류로 규칙을 격리하면 점수를 제공하지 않고 다른 소비자는 계속 실행합니다. | [`trap_quarantine_never_emits_score_and_other_consumer_continues`](../../crates/runtime/velox-runtime/tests/offline_runtime.rs) |
 | RUN-06 | 필수 링을 열지 못하면 준비 완료를 보고하지 않습니다. | [`missing_required_ring_fails_without_reporting_ready`](../../crates/runtime/velox-runtime/tests/lifecycle_cli.rs) |
+
+## 유한 측정 재생
+
+[ADR 0002](../decisions/0002-measurement.ko.md)의 [호스트 재생](../measurement-replay.ko.md)은 기본 재생과 별도로 실행합니다.
+
+- RUN-07 · [측정 불가 입력](../../crates/runtime/velox-runtime/tests/measurement_replay.rs)은 순번을 소비하고 복구할 때까지 값을 숨깁니다.
+- RUN-08 · [E17과 E18](../../tests/embedded/test_measurement_replay.py)은 같은 출처의 무수신 채널도 재시작 시 무효화하고 중복으로 TTL을 연장하지 않는지 확인합니다.

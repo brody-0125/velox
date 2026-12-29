@@ -12,6 +12,7 @@ struct Signal {
 }
 pub struct Catalog {
     signals: BTreeMap<u32, Signal>,
+    pub(super) registry_version: String,
 }
 impl Catalog {
     pub fn load(path: &Path) -> io::Result<Self> {
@@ -19,12 +20,11 @@ impl Catalog {
     }
     pub fn from_yaml(yaml: &str) -> io::Result<Self> {
         let doc = velox_canonical_validate::validate_yaml(yaml).map_err(io_error)?;
-        if !doc["signal_registry_version"]
+        let registry_version = doc["signal_registry_version"]
             .as_str()
-            .is_some_and(|v| !v.is_empty())
-        {
-            return Err(io_error("missing signal_registry_version"));
-        }
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| io_error("missing signal_registry_version"))?
+            .to_owned();
         let mut signals = BTreeMap::new();
         for s in doc["signals"]
             .as_array()
@@ -47,7 +47,18 @@ impl Catalog {
                 return Err(io_error("duplicate or zero signal_id"));
             }
         }
-        Ok(Self { signals })
+        Ok(Self {
+            signals,
+            registry_version,
+        })
+    }
+    pub(super) fn measurement_limits(&self, id: u32) -> io::Result<(f64, f64, u64)> {
+        let s = self
+            .signals
+            .get(&id)
+            .ok_or_else(|| io_error("unknown signal_id"))?;
+        let (min, max) = s.limits.range();
+        Ok((min, max, s.limits.ttl_ns()))
     }
     pub fn contains(&self, id: u32) -> bool {
         self.signals.contains_key(&id)

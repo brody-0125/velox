@@ -46,6 +46,16 @@ impl SignalLimits {
         Ok(Self { min, max, ttl_ns })
     }
 
+    /// Inclusive numeric endpoints, independent of the clock used by the reader.
+    pub fn range(&self) -> (f64, f64) {
+        (self.min, self.max)
+    }
+
+    /// The configured duration. Capture-age users supply their own time evidence.
+    pub fn ttl_ns(&self) -> u64 {
+        self.ttl_ns
+    }
+
     pub fn contains(&self, value: f64) -> bool {
         value >= self.min && value <= self.max
     }

@@ -271,3 +271,9 @@ fn convert(result: RawResult, expected: i8) -> Sample {
 
 #[cfg(all(test, target_os = "linux", target_has_atomic = "64"))]
 mod tests;
+
+mod replay;
+mod session;
+mod stream;
+mod wire;
+pub use replay::measurement_replay;
