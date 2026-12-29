@@ -1,5 +1,7 @@
 # Offline typed observation contract
 
+English / [한국어](typed-observation-contract.ko.md)
+
 The typed fixture contract demonstrates value and presence semantics that
 numeric v1 replay cannot represent losslessly. It uses independent
 synthetic keys and a versioned schema. It is not a runtime transport,

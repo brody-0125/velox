@@ -1,5 +1,7 @@
 # Verify local transport admission
 
+English / [한국어](local-transport.ko.md)
+
 The opt-in `velox_bridge::local_transport` module routes guarded, read-only
 events to an in-memory adapter or an IPv4 UDP loopback observer. Both adapters
 accept the same event type. The existing bridge, Zenoh, and OTLP paths are

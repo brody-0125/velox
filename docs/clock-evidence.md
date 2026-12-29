@@ -1,5 +1,7 @@
 # Capture time and clock evidence
 
+English / [한국어](clock-evidence.ko.md)
+
 The `velox_os_adapters::clock` module separates capture time from local ingest
 time. It reports a bounded capture age only if the timestamps share a clock
 epoch and the capture time is measured or has an explicit delay bound.

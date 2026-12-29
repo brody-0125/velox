@@ -1,0 +1,31 @@
+# 패키지 배치와 책임
+
+[English](package-layout.md) / 한국어
+
+`crates/` 하위 디렉터리는 책임별로 패키지를 묶습니다. 각 행의 패키지 이름을 누르면 영문 문서의 소스 파일과 테스트 위치를 확인할 수 있습니다. 의존 관계는 [설계 기준](design/README.ko.md)에 정리했습니다.
+
+| 영역 | 패키지 | 책임 |
+| --- | --- | --- |
+| signals | [velox-canonical-validate](package-layout.md#velox-canonical-validate) | 신호 정의와 범위 검사, 기준 모델 생성 |
+| signals | [velox-contracts](package-layout.md#velox-contracts) | 이벤트와 산출물 계약 검사 |
+| signals | [velox-vss-adapter](package-layout.md#velox-vss-adapter) | VSS 경로와 단위 변환 |
+| runtime | [velox-runtime](package-layout.md#velox-runtime) | 입력 검사와 관측 프로세스 실행 |
+| runtime | [velox-shm-ipc](package-layout.md#velox-shm-ipc) | 스냅샷, 링과 읽기 위치 관리 |
+| runtime | [velox-wasm-host](package-layout.md#velox-wasm-host) | Wasm 규칙 실행과 격리 |
+| observability | [velox-metrics-ns](package-layout.md#velox-metrics-ns) | 히스토그램과 트레이스 링 |
+| observability | [velox-metrics-exporter](package-layout.md#velox-metrics-exporter) | 표본 선택, 구간 집계와 HTTP 응답 처리 |
+| delivery | [velox-bridge](package-layout.md#velox-bridge) | 이벤트 분류와 배치 전송 |
+| delivery | [velox-spool](package-layout.md#velox-spool) | 로컬 저장, 쓰기 한도와 전송 저널 |
+| delivery | [velox-egress-guard](package-layout.md#velox-egress-guard) | 이벤트 형식과 전송 자격 검사 |
+| delivery | [velox-zenoh-sys](package-layout.md#velox-zenoh-sys) | 네이티브 Zenoh 연결 |
+| platform | [velox-os-adapters](package-layout.md#velox-os-adapters) | 운영체제 시계와 통신 상태 수집 |
+| platform | [velox-bearer-arbiter](package-layout.md#velox-bearer-arbiter) | 통신망 선택과 사용량 한도 |
+| platform | [velox-ota-audit](package-layout.md#velox-ota-audit) | 오프라인 정책과 호환성 검토 |
+
+신호를 추가할 때는 레지스트리, 런타임의 품질 판정, VSS 매핑 순서로 살펴봅니다. 업로드 문제는 HTTP 응답을 해석하는 exporter와 영속 상태를 관리하는 spool을 함께 확인합니다.
+
+```bash
+cargo test --locked --offline -p velox-spool
+cargo tree --locked --offline -e normal -i velox-spool --workspace
+cargo tree --locked --offline -p velox-runtime -e normal
+```

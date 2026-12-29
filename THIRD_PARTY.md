@@ -1,5 +1,7 @@
 # Third-party dependencies
 
+English / [한국어](THIRD_PARTY.ko.md)
+
 The Rust dependency graph is defined by Cargo.lock. The following notices cover the major direct components; they do not replace the license inventory for a distributed build.
 
 | Component | Version | Declared license |

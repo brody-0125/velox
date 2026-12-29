@@ -1,10 +1,12 @@
 # Signed offline image evidence
 
+English / [한국어](image-evidence.ko.md)
+
 The `offline-image` job builds one Linux amd64 image from the exact Git event
 revision. Its artifact contains an SPDX 2.3 inventory, a compiler report, a
 validated offline replay result, a signed statement, the temporary signer's
 public key and a verification summary. No registry upload or installation
-occurs. Release stays on **HOLD** even when every software check passes.
+occurs. Release stays on HOLD even when every software check passes.
 
 ## Check the native test fixture
 

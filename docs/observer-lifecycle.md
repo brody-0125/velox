@@ -1,5 +1,7 @@
 # Observer service lifecycle
 
+English / [한국어](observer-lifecycle.ko.md)
+
 The finite Linux observers (`sentinel`, `spool`, `metrics`, and `diag`)
 emit one JSON object per state transition on standard error. The object
 contains `kind: "service_lifecycle"`, the observer `role`, and its `state`.
@@ -9,11 +11,11 @@ formats. The `cleanup` command does not emit lifecycle events.
 | State | Observer behavior |
 | --- | --- |
 | `STARTING` | The observer validates configuration and opens its required local shared-memory object. |
-| `READY` | Configuration and required local resources are valid, and the observer holds its consumer lease. The state does not imply that a frame has arrived. |
+| `READY` | The observer has opened its input. A named ring requires a slot lease. A sealed snapshot uses a private cursor. The observer may still be waiting for its first frame. |
 | `DEGRADED` | The sentinel reports that its optional scoring function has been quarantined. Valid local observations can still use the existing fallback path. |
 | `FAILED` | Startup or observation failed; the process exits with an error. |
 
-If the shared-memory object does not exist yet, the observer retries up to
+If the named shared-memory object does not exist yet, the observer retries up to
 three times after delays of 100, 200, and 400 ms, each with deterministic
 jitter of up to 10% of its nominal delay. Permission, invalid layout, and
 duplicate lease errors fail immediately. The retry helper accepts elapsed time

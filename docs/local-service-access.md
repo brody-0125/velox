@@ -1,5 +1,7 @@
 # Local service registry and access policy
 
+English / [한국어](local-service-access.ko.md)
+
 For requests from real Linux child processes use the [kernel-bound peer gate](software-boundaries.md#choose-the-process-boundary). The synthetic interface below exists for direct in-process tests.
 
 Use `velox_bridge::local_access::LocalServiceGate` to exercise service
@@ -9,7 +11,7 @@ expose its send queue to caller requests.
 
 ## Policy
 
-The trusted harness provisions a fixed role for each nonzero synthetic
+The test setup assigns a fixed role for each nonzero synthetic
 principal ID when opening the gate. An empty policy allows nothing, and
 duplicate IDs invalidate the policy. The gate denies unknown IDs and
 asserted roles that do not match their provisioned bindings.
@@ -54,9 +56,8 @@ guarded synthetic observation over IPv4 loopback.
 
 ## Boundary
 
-This is policy evaluation for a trusted, in-process harness, not caller
-authentication. A matching claimed ID and role does not establish OS process
-or partition identity. The gate does not inspect peer credentials, protect
+The in-process test evaluates policy using supplied identities. Matching an ID
+and role cannot establish the OS process or partition that sent a request. The gate does not inspect peer credentials, protect
 a socket from unrelated local processes, or change the authorization of
 existing transport or runtime entry points. Host or partition binding and
 durable audit collection require separate deployment evidence. This module

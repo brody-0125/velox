@@ -1,5 +1,7 @@
 # Observation and artifact contracts
 
+English / [한국어](contracts.ko.md)
+
 ## Canonical replay
 
 The collector reads a JSON Lines file. Each object has the following fields:

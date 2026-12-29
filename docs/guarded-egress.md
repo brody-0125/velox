@@ -1,5 +1,7 @@
 # Guarded telemetry and receipt policy
 
+English / [한국어](guarded-egress.ko.md)
+
 This contract applies to the synthetic replay. A local record, permission to
 send, acceptance by a library and an HTTP receipt answer different questions.
 None establishes durable downstream storage.

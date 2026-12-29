@@ -1,5 +1,7 @@
 # Dry-run target and rollback compatibility
 
+English / [한국어](dry-run-compatibility.ko.md)
+
 Use `velox_ota_audit::compatibility_report::dry_run` to check two proposed
 version snapshots in the local runtime. A successful report identifies the exact
 artifact references checked and still sets `external_verification` to `HOLD`.

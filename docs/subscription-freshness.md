@@ -1,5 +1,7 @@
 # Read-only subscription freshness
 
+English / [한국어](subscription-freshness.ko.md)
+
 Use `velox_runtime::subscription::Subscription` to track the latest
 observation for one configured source and signal. The subscription returns
 a value only when its upper capture-age bound is within the time-to-live

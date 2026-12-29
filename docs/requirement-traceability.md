@@ -1,5 +1,7 @@
 # Review requirements-to-evidence traceability
 
+English / [한국어](requirement-traceability.ko.md)
+
 The local requirement inventory connects the advisory evidence checks to
 implementation references and review status. It covers the public-safe
 synthetic replay only. It does not substitute for an external specification,
@@ -23,8 +25,7 @@ checkout of the artifact's run revision that you have obtained independently
 from the run record. Set `RUN_SHA` to its full 40-character commit SHA and
 `COVERAGE_JSON` to the local path of the extracted `coverage.json`. Set
 `ARCHIVE_REF` to a reviewer-supplied run identifier (including the attempt or
-archive identifier
-when available). Distinct runs of the same revision should have distinct
+archive identifier when available). Distinct runs of the same revision should have distinct
 references. Run:
 
 ```sh
@@ -38,9 +39,14 @@ python3 scripts/render_requirement_trace.py \
 
 Select `--format json` for machine-readable rows. The script compares the
 expected SHA with the actual checkout and the artifact's recorded checkout.
-The renderer accepts coverage schema v2 only. Use the renderer from a\nseparate tool checkout when reviewing an older run revision: pass\n`--repo /path/to/run-checkout` and point `--inventory` to the intended\nlocal inventory. The renderer checks that the event, evidence mode, selected
+The renderer accepts coverage schema v2 only. Use the renderer from a
+separate tool checkout when reviewing an older run revision. Pass
+`--repo /path/to/run-checkout` and point `--inventory` to the intended
+local inventory. The renderer checks that the event, evidence mode, selected
 stages, check identifiers, and outcomes agree. It also checks that referenced files are present at that
-revision. Multiple evidence sources can refer to the same committed file;\nthe renderer checks that file once. Inventory references and row identifiers\nmust still be unique. The resulting matrix records the revision and
+revision. Multiple evidence sources can refer to the same committed file;
+the renderer checks that file once. Inventory references and row identifiers
+must still be unique. The resulting matrix records the revision and
 reviewer-supplied run/archive reference alongside each linked evidence result.
 The reference is required with coverage and omitted when coverage is absent. A schema mismatch, missing reference, duplicate identifier,
 or inconsistent stage outcome causes exit status 2.
