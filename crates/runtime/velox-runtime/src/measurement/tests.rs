@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ingest::prepare_v1, io_error, provider::jsonl, ReplayRecord};
+use crate::{ingest::prepare_v1, io_error, provider::jsonl, Catalog, ReplayRecord};
 use std::io;
 use velox_os_adapters::clock::{ClockPolicy, ClockTracker};
 
@@ -44,8 +44,8 @@ fn reading(raw: i32) -> RawResult {
     }
 }
 
-fn source(catalog: &Catalog, generation: u64) -> BoundSource {
-    BoundSource::new(catalog, "1.1", CONTRACT, 7, generation, &wheels()).unwrap()
+fn source(generation: u64) -> BoundSource {
+    BoundSource::new(MODEL, "1.1", CONTRACT, 7, generation, &wheels()).unwrap()
 }
 
 // Only the compatibility fixture can discard synthetic evidence. There is no
@@ -64,7 +64,7 @@ fn fixture_v1(item: Measurement) -> io::Result<ReplayRecord> {
 #[test]
 fn independent_wheel_inputs_produce_identical_frames_and_views() {
     let catalog = Catalog::from_yaml(MODEL).unwrap();
-    let provider = source(&catalog, 1);
+    let provider = source(1);
     let reference = br#"{"signal_id":105,"value":12.5,"quality":0}
 {"signal_id":108,"value":0,"quality":0}
 {"signal_id":106,"value":100,"quality":0}
@@ -105,10 +105,9 @@ fn independent_wheel_inputs_produce_identical_frames_and_views() {
 
 #[test]
 fn bindings_check_identity_version_and_representation_before_capture() {
-    let catalog = Catalog::from_yaml(MODEL).unwrap();
-    let bind = |specs: &[Binding<'_>]| {
-        BoundSource::new(&catalog, "1.1", CONTRACT, 7, 1, specs).unwrap_err()
-    };
+    fn bind(specs: &[Binding<'_>]) -> BindError {
+        BoundSource::new(MODEL, "1.1", CONTRACT, 7, 1, specs).unwrap_err()
+    }
     let fl = wheels()[0];
     assert_eq!(bind(&[]), BindError::Empty);
     assert_eq!(bind(&[fl, fl]), BindError::Duplicate);
@@ -130,13 +129,23 @@ fn bindings_check_identity_version_and_representation_before_capture() {
         assert_eq!(bind(&[spec]), BindError::UnknownChannel);
     }
     for (version, contract) in [("1.0", CONTRACT), ("1.1", "eit-source/2")] {
-        let result = BoundSource::new(&catalog, version, contract, 7, 1, &[fl]);
+        let result = BoundSource::new(MODEL, version, contract, 7, 1, &[fl]);
         assert_eq!(result.unwrap_err(), BindError::Version);
     }
     let renamed = MODEL.replace("wheel_speed_fl_mps", "wheel_speed_test_mps");
-    let other = Catalog::from_yaml(&renamed).unwrap();
-    let result = BoundSource::new(&other, "1.1", CONTRACT, 7, 1, &[fl]);
+    let result = BoundSource::new(&renamed, "1.1", CONTRACT, 7, 1, &[fl]);
     assert_eq!(result.unwrap_err(), BindError::Semantics);
+    for altered in [
+        MODEL.replace("unit: m/s", "unit: km/h"),
+        MODEL.replace("value_type: float64", "value_type: float32"),
+    ] {
+        let result = BoundSource::new(&altered, "1.1", CONTRACT, 7, 1, &[fl]);
+        assert_eq!(result.unwrap_err(), BindError::Representation);
+    }
+    let result = BoundSource::new("{}", "1.1", CONTRACT, 7, 1, &[fl]);
+    assert_eq!(result.unwrap_err(), BindError::Registry);
+    let result = BoundSource::new(MODEL, "1.1", CONTRACT, 7, 0, &[fl]);
+    assert_eq!(result.unwrap_err(), BindError::Session);
 }
 
 #[test]
@@ -168,7 +177,7 @@ fn value_and_error_have_independent_decimal_scales() {
 #[test]
 fn missing_measurements_survive_routing_but_abort_v1_before_framing() {
     let catalog = Catalog::from_yaml(MODEL).unwrap();
-    let provider = source(&catalog, 1);
+    let provider = source(1);
     let event = |seq, result| {
         let raw = provider
             .capture("front_left", seq, "m/s", result, CaptureTime::Unknown)
@@ -176,7 +185,10 @@ fn missing_measurements_survive_routing_but_abort_v1_before_framing() {
         provider.receive(raw, stamp(10)).unwrap()
     };
     for (raw, expected) in [
-        (RawResult::TemporarilyUnavailable, Sample::TemporarilyUnavailable),
+        (
+            RawResult::TemporarilyUnavailable,
+            Sample::TemporarilyUnavailable,
+        ),
         (RawResult::Disabled, Sample::Disabled),
         (
             RawResult::Invalid("device_error".into()),
@@ -195,10 +207,9 @@ fn missing_measurements_survive_routing_but_abort_v1_before_framing() {
 
 #[test]
 fn capture_identity_survives_delay_and_wrong_sessions_cannot_retag_it() {
-    let catalog = Catalog::from_yaml(MODEL).unwrap();
-    let a = source(&catalog, 1);
-    let b = source(&catalog, 2);
-    let other = BoundSource::new(&catalog, "1.1", CONTRACT, 8, 1, &wheels()).unwrap();
+    let a = source(1);
+    let b = source(2);
+    let other = BoundSource::new(MODEL, "1.1", CONTRACT, 8, 1, &wheels()).unwrap();
     let time = CaptureTime::BoundedGatewayDelay {
         max_delay_ns: 80_000_000,
     };
@@ -214,7 +225,10 @@ fn capture_identity_survives_delay_and_wrong_sessions_cannot_retag_it() {
         Err(RouteError::WrongSource)
     );
     let m = a.receive(delayed, ingest).unwrap();
-    assert_eq!((m.source_id, m.channel, m.signal_id), (7, "front_right", 106));
+    assert_eq!(
+        (m.source_id, m.channel, m.signal_id),
+        (7, "front_right", 106)
+    );
     assert_eq!((m.position.generation, m.position.sequence), (1, 4));
     let age = m.time.capture_age(stamp(115_000_000), 0).unwrap();
     assert_eq!(age.max_ns, 105_000_000);

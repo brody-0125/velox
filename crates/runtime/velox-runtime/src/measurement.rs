@@ -2,7 +2,7 @@
 //! The session owner supplies identity before delay or duplication. Only the
 //! binding table can choose a signal ID. This module neither publishes nor
 //! decides freshness.
-use crate::{subscription::Position, Catalog};
+use crate::subscription::Position;
 use std::collections::{BTreeMap, BTreeSet};
 use velox_os_adapters::clock::{BootStamp, CaptureTime, FrameTime};
 
@@ -17,6 +17,7 @@ pub struct Binding<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindError {
+    Registry,
     Version,
     Session,
     Empty,
@@ -111,14 +112,18 @@ impl BoundSource {
     /// The session owner authorizes the source and generation. Rebuild the
     /// bindings and reset all its subscriptions on a confirmed generation change.
     pub fn new(
-        catalog: &Catalog,
+        registry_yaml: &str,
         registry_version: &str,
         contract: &str,
         source_id: u64,
         generation: u64,
         bindings: &[Binding<'_>],
     ) -> Result<Self, BindError> {
-        if registry_version != catalog.registry_version || contract != "eit-source/1" {
+        let doc = velox_canonical_validate::validate_yaml(registry_yaml)
+            .map_err(|_| BindError::Registry)?;
+        if doc["signal_registry_version"].as_str() != Some(registry_version)
+            || contract != "eit-source/1"
+        {
             return Err(BindError::Version);
         }
         if source_id == 0 || generation == 0 {
@@ -127,11 +132,12 @@ impl BoundSource {
         if bindings.is_empty() {
             return Err(BindError::Empty);
         }
+        let signals = doc["signals"].as_array().ok_or(BindError::Registry)?;
         let mut channels = BTreeMap::new();
         let mut targets = BTreeSet::new();
         for b in bindings {
             // Explicit semantics, independent of labels supplied by a device.
-            let (channel, id, name, scale) = match b.channel {
+            let (channel, id, name, scale): (_, u32, _, _) = match b.channel {
                 "front_left" => ("front_left", 105, "wheel_speed_fl_mps", -3),
                 "front_right" => ("front_right", 106, "wheel_speed_fr_mps", -3),
                 "rear_left" => ("rear_left", 107, "wheel_speed_rl_mps", -3),
@@ -141,17 +147,17 @@ impl BoundSource {
             if channels.contains_key(channel) || !targets.insert(b.signal_id) {
                 return Err(BindError::Duplicate);
             }
-            let signal = catalog
-                .signals
-                .get(&b.signal_id)
+            let signal = signals
+                .iter()
+                .find(|s| s["signal_id"] == b.signal_id)
                 .ok_or(BindError::UnknownSignal)?;
-            if id != b.signal_id || signal.name != name {
+            if id != b.signal_id || signal["canon_signal"] != name {
                 return Err(BindError::Semantics);
             }
-            if signal.unit != "m/s"
-                || b.unit != signal.unit
+            if signal["unit"] != "m/s"
+                || b.unit != "m/s"
                 || b.scale != scale
-                || signal.value_type != "float64"
+                || signal["value_type"] != "float64"
             {
                 return Err(BindError::Representation);
             }

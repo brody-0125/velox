@@ -11,11 +11,6 @@ use std::{
 use velox_shm_ipc::TracedCanonicalFrame;
 use velox_wasm_host::{ModuleHealth, PooledWasmHost};
 
-#[cfg(all(target_os = "linux", target_has_atomic = "64"))]
-mod ingest;
-pub mod measurement;
-#[cfg(all(target_os = "linux", target_has_atomic = "64"))]
-mod provider;
 pub mod subscription;
 
 pub const MAX_CONFIG: usize = 1024 * 1024;
@@ -41,14 +36,11 @@ pub fn io_error(e: impl std::fmt::Debug) -> io::Error {
 #[derive(Clone, Debug)]
 struct Signal {
     name: String,
-    unit: String,
-    value_type: String,
     min: f64,
     max: f64,
     ttl_ns: u64,
 }
 pub struct Catalog {
-    registry_version: String,
     signals: BTreeMap<u32, Signal>,
 }
 impl Catalog {
@@ -57,11 +49,12 @@ impl Catalog {
     }
     pub fn from_yaml(yaml: &str) -> io::Result<Self> {
         let doc = velox_canonical_validate::validate_yaml(yaml).map_err(io_error)?;
-        let registry_version = doc["signal_registry_version"]
+        if !doc["signal_registry_version"]
             .as_str()
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| io_error("missing signal_registry_version"))?
-            .to_owned();
+            .is_some_and(|v| !v.is_empty())
+        {
+            return Err(io_error("missing signal_registry_version"));
+        }
         let mut signals = BTreeMap::new();
         for s in doc["signals"]
             .as_array()
@@ -78,11 +71,6 @@ impl Catalog {
                     .as_str()
                     .ok_or_else(|| io_error("signal name"))?
                     .into(),
-                unit: s["unit"].as_str().ok_or_else(|| io_error("unit"))?.into(),
-                value_type: s["value_type"]
-                    .as_str()
-                    .ok_or_else(|| io_error("value type"))?
-                    .into(),
                 min: s["valid_range"][0]
                     .as_f64()
                     .ok_or_else(|| io_error("range"))?,
@@ -98,10 +86,7 @@ impl Catalog {
                 return Err(io_error("duplicate or zero signal_id"));
             }
         }
-        Ok(Self {
-            registry_version,
-            signals,
-        })
+        Ok(Self { signals })
     }
     pub fn contains(&self, id: u32) -> bool {
         self.signals.contains_key(&id)
@@ -275,3 +260,9 @@ pub fn load_wasm(path: &Path) -> io::Result<PooledWasmHost> {
 pub mod cli;
 
 pub mod lifecycle;
+
+#[cfg(all(target_os = "linux", target_has_atomic = "64"))]
+mod ingest;
+pub mod measurement;
+#[cfg(all(target_os = "linux", target_has_atomic = "64"))]
+mod provider;
