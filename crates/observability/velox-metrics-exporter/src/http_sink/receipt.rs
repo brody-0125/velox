@@ -1,5 +1,5 @@
 //! Acceptance at the HTTP endpoint only. Never return server text as a reason.
-use super::SinkError;
+use super::{RejectionKind, SinkError};
 use reqwest::{header::CONTENT_TYPE, Response, StatusCode};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -9,7 +9,7 @@ use velox_spool::PendingDelivery;
 const MAX_RECEIPT_BYTES: usize = 64 * 1024;
 
 fn invalid() -> SinkError {
-    SinkError::Rejected("invalid_response".into())
+    RejectionKind::InvalidResponse.rejected()
 }
 
 pub(super) async fn check(
@@ -17,10 +17,7 @@ pub(super) async fn check(
     commit: Option<&PendingDelivery>,
 ) -> Result<String, SinkError> {
     if response.status() != StatusCode::OK {
-        return Err(SinkError::Rejected(format!(
-            "http_{}",
-            response.status().as_u16()
-        )));
+        return Err(RejectionKind::HttpStatus(response.status().as_u16()).rejected());
     }
     let mut types = response.headers().get_all(CONTENT_TYPE).iter();
     let media = types
@@ -40,7 +37,7 @@ pub(super) async fn check(
     let mut data = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(SinkError::Client)? {
         if chunk.len() > MAX_RECEIPT_BYTES - data.len() {
-            return Err(SinkError::Rejected("oversize_response".into()));
+            return Err(RejectionKind::OversizeResponse.rejected());
         }
         data.extend_from_slice(&chunk);
     }
@@ -106,7 +103,7 @@ fn check_body(data: &[u8]) -> Result<Value, SinkError> {
         Some(n) => n.as_i64().ok_or_else(invalid)?,
     };
     if count > 0 {
-        return Err(SinkError::Rejected("partial_success".into()));
+        return Err(RejectionKind::PartialSuccess.rejected());
     }
     if count != 0
         || !fields
