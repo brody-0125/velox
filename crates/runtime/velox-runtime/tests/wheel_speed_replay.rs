@@ -149,3 +149,47 @@ fn replay_age_and_range_limits_are_inclusive() {
         assert!(stale["value"].is_null());
     }
 }
+
+#[test]
+fn both_collectors_reject_an_invalid_suffix_before_publication() {
+    for row in [
+        r#"{"signal_id":105,"value":2,"quality":3}"#,
+        r#"{"signal_id":999,"value":1,"quality":0}"#,
+        r#"{"signal_id":105,"value":0,"quality":0,"source":7}"#,
+        r#"{"signal_id":105,"value":null,"quality":0}"#,
+        "{",
+    ] {
+        let rig = Rig::new();
+        let out = rig.collect(&format!("{REPLAY}\n{row}\n"));
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(PosixSpmrMapping::open_producer(&rig.ring).is_err());
+
+        let sealed = Command::new(env!("CARGO_BIN_EXE_velox_runtime"))
+            .arg("sealed")
+            .arg(rig.dir.join("model.yaml"))
+            .arg("unused-overlay")
+            .arg(rig.dir.join("wheel.jsonl"))
+            .arg("5")
+            .arg(&rig.dir)
+            .args(["wasm", "unused-module"])
+            .output()
+            .unwrap();
+        assert!(!sealed.status.success());
+        assert!(!rig.dir.join("collector.json").exists());
+    }
+}
+
+#[test]
+fn explicit_staleness_and_invalidity_survive_ingestion() {
+    let c = Catalog::from_yaml(MODEL).unwrap();
+    for (value, code, expected) in [(8.0, 1, "STALE"), (0.0, 2, "INVALID"), (101.0, 1, "INVALID")] {
+        let (value, code) = c.normalize(105, value, code).unwrap();
+        let frame = TracedCanonicalFrame::new_root(1, 1, 0, 105, value, code, false).unwrap();
+        for now in [0, 100_000_001] {
+            let output = c.local_record(&frame, now, 0).unwrap();
+            assert_eq!(output["signal_quality"], expected);
+            assert!(output["value"].is_null());
+        }
+    }
+}
