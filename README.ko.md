@@ -68,6 +68,7 @@ cat ./replay-output/sentinel.jsonl
 
 - [아키텍처와 데이터 흐름](docs/architecture.ko.md)
 - [구현 과정에서 확인한 세 가지 질문](docs/engineering-notes.ko.md)
+- [Velox 설계로 배우는 Rust](docs/velox-rust-patterns.ko.md)
 - [패키지 배치와 책임](docs/package-layout.ko.md)
 - [Velox 설계 기준](docs/design/README.ko.md)
 - [신호 설계 기준](docs/design/signals.ko.md)
