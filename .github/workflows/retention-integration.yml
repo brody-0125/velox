@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Restore the offline queue and verify two trace cohorts across restarts
@@ -31,7 +31,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: '1.100.1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Prepare chrony binaries without installing a host time service
@@ -41,10 +41,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends strace iproute2 libedit2 libtomcrypt1
           apt-get download chrony
           dpkg-deb -x chrony_*.deb pkg
-          sudo install pkg/usr/sbin/chronyd /usr/sbin/chronyd
-          sudo install pkg/usr/bin/chronyc /usr/bin/chronyc
+          echo "$RUNNER_TEMP/pkg/usr/sbin" >> "$GITHUB_PATH"
+          test -x /usr/bin/chronyc || sudo install pkg/usr/bin/chronyc /usr/bin/chronyc
           id _chrony || sudo useradd --system --user-group --no-create-home _chrony
-          chronyd -v
+          pkg/usr/sbin/chronyd -v
       - name: Build locked probes
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal

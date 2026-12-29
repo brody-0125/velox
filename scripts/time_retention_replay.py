@@ -87,10 +87,14 @@ def daemon(name, config):
     path = NTS / (name + ".conf")
     path.write_text(f"cmdport 0\npidfile /run/{name}/pid\nbindcmdaddress /run/{name}/chronyd.sock\n"
                     + config, encoding="ascii")
-    with subprocess.Popen(["chronyd", "-d", "-x", "-4", "-f", path], stderr=subprocess.DEVNULL) as proc:
+    with subprocess.Popen(["chronyd", "-d", "-x", "-4", "-f", path]) as proc:
+        def ready():
+            if proc.poll() is not None:
+                raise RuntimeError(f"{name} stopped during startup ({proc.returncode})")
+            return (RUN / name / "chronyd.sock").is_socket()
+
         try:
-            wait_for(lambda: proc.poll() is None and (RUN / name / "chronyd.sock").is_socket(),
-                     "chronyd startup")
+            wait_for(ready, "chronyd startup")
             yield proc
         finally:
             stop_daemon(proc)
