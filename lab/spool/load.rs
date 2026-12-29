@@ -44,7 +44,7 @@ async fn phase(sink:Arc<ResilientOtlpHttpSink>,stores:Vec<Store>,base:usize,n:us
             let mut samples=Vec::with_capacity(n/lanes+1);
             for k in (i..n).step_by(lanes) {
                 let start=Instant::now();
-                
+
                 #[cfg(writer)]
                 let receipt=spool.send(&sink,outcome(base+k,size)).await.unwrap();
                 #[cfg(not(writer))]
@@ -72,7 +72,7 @@ async fn main() {
 async fn run(){
     let a:Vec<_>=env::args().collect();
     let root=PathBuf::from(&a[1]);
-    let [lanes,cap,n,warm,size,budget]:[usize;6]=a[3..].iter().map(|s|s.parse().unwrap()).collect::<Vec<_>>().try_into().unwrap();
+    let [lanes,cap,n,warm,size,budget,delay]:[usize;7]=a[3..].iter().map(|s|s.parse().unwrap()).collect::<Vec<_>>().try_into().unwrap();
     let make=||{
         let q=PersistentTelemetryQueue::new(root.join("p"),root.join("f"));
         if budget>0 { q.with_write_limits(velox_spool::SpoolWriteLimits {
@@ -86,6 +86,7 @@ async fn run(){
     let workers=vec![writer.clone();lanes];
     #[cfg(not(writer))]
     let workers=(0..lanes).map(|_|make()).collect();
+    velox_spool::timing::reset(delay as u64);
     let (workers,_)=phase(sink.clone(),workers,0,warm,size).await;
     #[cfg(writer)]
     let before=writer.metrics();
@@ -111,6 +112,7 @@ async fn run(){
         }
         (peak,sum/count.div_ceil(10).max(1))
     });
+    velox_spool::timing::reset(delay as u64);
     let start=Instant::now();
     let (workers,items)=phase(sink,workers,warm,n,size).await;
     let seconds=start.elapsed().as_secs_f64();
@@ -137,8 +139,16 @@ async fn run(){
     let mut keys:Vec<_>=ledger.iter().map(|r|r.id.as_str()).collect();
     keys.sort();
     let ids=format!("{:x}",Sha256::digest(keys.join("\n").as_bytes()));
+    let [stage,ack,http,mut queue]=velox_spool::timing::samples();
+    assert_eq!([stage.len(),ack.len(),http.len()],[n,n,n]);
+    assert_eq!(queue.len(),if cap==0 {0} else {2*n});
+    let avg=|v:&[u64]| v.iter().sum::<u64>() as f64 / n as f64 / 1000.;
+    assert!(avg(&stage)>=delay as f64 && avg(&ack)>=delay as f64);
+    let wait_p99=if queue.is_empty(){None}else{Some(pct(&mut queue,99) as f64/1000.)};
     let mut latency=items;
     let mut out=json!({
+        "delay_us":delay,"stage_us":avg(&stage),"ack_us":avg(&ack),"http_us":avg(&http),
+        "queue_p99_us":wait_p99,"io_fraction":(avg(&stage)+avg(&ack))*n as f64/(seconds*1e6),
         "n":n,"warm":warm,"lanes":lanes,"capacity":cap,"batch":size,"budget":budget,
         "time":seconds,"rps":n as f64/seconds,
         "p50":pct(&mut latency,50),"p95":pct(&mut latency,95),"p99":pct(&mut latency,99),
