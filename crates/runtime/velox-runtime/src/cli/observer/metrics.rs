@@ -1,4 +1,5 @@
 use super::*;
+use velox_canonical_validate::quality::Quality;
 use velox_metrics_ns::sampling::{AdaptiveEdgeSampler, SampleDecision, SpanSampleInput};
 use velox_metrics_ns::LatencyHistogramNs;
 use velox_shm_ipc::TracedCanonicalFrame;
@@ -27,6 +28,7 @@ impl Metrics {
         now: u64,
         lost: u64,
         mut record: Value,
+        quality: Quality,
     ) -> io::Result<()> {
         self.histogram.record_ns(
             now.checked_sub(frame.ingest_boot_ns)
@@ -36,7 +38,7 @@ impl Metrics {
         // claim to see the separately isolated sentinel's health.
         let sample = SpanSampleInput {
             ctx: frame.otel,
-            is_error: record["signal_quality"] != "OK",
+            is_error: quality != Quality::Ok,
             is_quarantined: false,
             is_anti_rollback_err: false,
             shm_drop_delta: lost,

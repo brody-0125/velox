@@ -1,6 +1,7 @@
 use super::{replay_rule, Catalog};
 use serde::Serialize;
 use std::io;
+use velox_canonical_validate::quality::Quality;
 use velox_shm_ipc::TracedCanonicalFrame;
 use velox_wasm_host::PooledWasmHost;
 
@@ -25,12 +26,12 @@ pub fn observe(
     now: u64,
     lost: u64,
 ) -> io::Result<Observation> {
-    let (name, q, age) = catalog.evaluate_quality(frame, now)?;
+    let (name, quality, age) = catalog.evaluate_quality(frame, now)?;
     let mut obs = Observation {
         canon_signal: name.to_owned(),
         frame_seq: frame.frame_seq,
         ingest_age_ns: age,
-        quality: q,
+        quality: quality.label(),
         value: None,
         score: None,
         rule_revision: host.telemetry.revision,
@@ -39,13 +40,13 @@ pub fn observe(
         reported_overruns: lost,
         time_trusted: frame.time_trusted == 1,
     };
-    if q != "OK" {
+    if quality != Quality::Ok {
         return Ok(obs);
     }
     obs.value = Some(frame.value);
     match replay_rule::evaluate(host, frame.value) {
         replay_rule::Execution::Unrepresentable => {
-            obs.quality = "INVALID";
+            obs.quality = Quality::Invalid.label();
             obs.value = None;
         }
         replay_rule::Execution::Evaluated { score, .. } => obs.score = Some(score),

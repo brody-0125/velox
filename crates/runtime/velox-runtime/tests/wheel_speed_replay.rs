@@ -136,18 +136,37 @@ fn replay_age_and_range_limits_are_inclusive() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../canonical_model/signals.yaml"),
     )
     .unwrap();
-    let ingest_ns = 50;
+    let ingest_ns = 10;
+    let ttl = 100_000_000;
     for id in 106..=108 {
         assert_eq!(c.normalize(id, -0.001, 0).unwrap(), (0.0, 2));
         assert_eq!(c.normalize(id, 100.001, 0).unwrap(), (0.0, 2));
-        let f = TracedCanonicalFrame::new_root(1, 1, ingest_ns, id, 0.0, 0, false).unwrap();
-        let boundary = c.local_record(&f, ingest_ns + 100_000_000, 0).unwrap();
-        assert_eq!(boundary["signal_quality"], "OK");
-        assert_eq!(boundary["value"], 0.0);
-        let stale = c.local_record(&f, ingest_ns + 100_000_001, 0).unwrap();
-        assert_eq!(stale["signal_quality"], "STALE");
-        assert!(stale["value"].is_null());
+        for (value, code, age, expected) in [
+            (0.0, 0, ttl, "OK"),
+            (100.0, 0, ttl, "OK"),
+            (0.0, 0, ttl + 1, "STALE"),
+            (8.0, 1, 0, "STALE"),
+            (101.0, 0, ttl + 1, "INVALID"),
+            (8.0, 2, ttl + 1, "INVALID"),
+        ] {
+            let frame =
+                TracedCanonicalFrame::new_root(1, 1, ingest_ns, id, value, code, false).unwrap();
+            let row = c.local_record(&frame, ingest_ns + age, 0).unwrap();
+            assert_eq!(row["signal_quality"], expected);
+            assert!(row.get("quality").is_none());
+            assert_eq!(row["ingest_age_ns"], age);
+            let visible = (expected == "OK").then_some(value);
+            assert_eq!(row.get("value"), Some(&serde_json::json!(visible)));
+        }
     }
+}
+
+#[test]
+fn diagnostics_reject_a_regressing_boot_clock() {
+    let catalog = Catalog::from_yaml(MODEL).unwrap();
+    let frame = TracedCanonicalFrame::new_root(1, 1, 10, 105, 0.0, 0, false).unwrap();
+    let error = catalog.local_record(&frame, 9, 0).unwrap_err();
+    assert_eq!(error.to_string(), r#""boot time regression""#);
 }
 
 #[test]
