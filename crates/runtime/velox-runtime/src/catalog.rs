@@ -2,7 +2,7 @@ use super::io_error;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io, path::Path};
-use velox_canonical_validate::quality::SignalLimits;
+use velox_canonical_validate::quality::{Quality, SignalLimits};
 use velox_shm_ipc::TracedCanonicalFrame;
 
 #[derive(Clone, Debug)]
@@ -82,7 +82,7 @@ impl Catalog {
         &self,
         frame: &TracedCanonicalFrame,
         now: u64,
-    ) -> io::Result<(&str, &'static str, u64)> {
+    ) -> io::Result<(&str, Quality, u64)> {
         frame.validate().map_err(io_error)?;
         let s = self
             .signals
@@ -92,7 +92,7 @@ impl Catalog {
             .limits
             .evaluate(frame.value, frame.quality, frame.ingest_boot_ns, now)
             .ok_or_else(|| io_error("boot time regression"))?;
-        Ok((&s.name, quality.label(), age))
+        Ok((&s.name, quality, age))
     }
     pub fn local_record(
         &self,
@@ -100,13 +100,31 @@ impl Catalog {
         now: u64,
         lost: u64,
     ) -> io::Result<Value> {
-        let (name, q, age) = self.evaluate_quality(frame, now)?;
-        Ok(
-            json!({"kind":"canonical_observation","canon_signal":name,"signal_id":frame.signal_id,
-          "frame_seq":frame.frame_seq,"ingest_boot_ns":frame.ingest_boot_ns,"ingest_age_ns":age,
-          "signal_quality":q,"value":if q=="OK"{Some(frame.value)}else{None},"time_trusted":frame.time_trusted==1,
-          "reported_overruns":lost,"transport_mode":"listen_only"}),
-        )
+        self.local_record_with_quality(frame, now, lost)
+            .map(|(record, _)| record)
+    }
+
+    pub(super) fn local_record_with_quality(
+        &self,
+        frame: &TracedCanonicalFrame,
+        now: u64,
+        lost: u64,
+    ) -> io::Result<(Value, Quality)> {
+        let (name, quality, age) = self.evaluate_quality(frame, now)?;
+        let record = json!({
+            "kind": "canonical_observation",
+            "canon_signal": name,
+            "signal_id": frame.signal_id,
+            "frame_seq": frame.frame_seq,
+            "ingest_boot_ns": frame.ingest_boot_ns,
+            "ingest_age_ns": age,
+            "signal_quality": quality.label(),
+            "value": (quality == Quality::Ok).then_some(frame.value),
+            "time_trusted": frame.time_trusted == 1,
+            "reported_overruns": lost,
+            "transport_mode": "listen_only"
+        });
+        Ok((record, quality))
     }
 }
 #[derive(Debug, Deserialize)]
