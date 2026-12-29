@@ -1,5 +1,4 @@
 use super::*;
-use velox_spool::DeliveryState;
 
 #[tokio::test]
 async fn receipt_and_partial_rejection_survive_writer_restart() {
@@ -19,9 +18,8 @@ async fn receipt_and_partial_rejection_survive_writer_restart() {
         if expected == DeliveryState::Accepted {
             assert_eq!(result.unwrap(), SinkReceipt::AcceptedByHttpEndpoint);
         } else {
-            assert!(matches!(result, Err(SinkError::Rejected(_))));
+            assert!(matches!(result, Err(SinkError::Rejected(code)) if code == "partial_success"));
         }
-        server.join().unwrap();
         let m = w.metrics();
         assert_eq!(
             m.completed,
@@ -40,6 +38,7 @@ async fn receipt_and_partial_rejection_survive_writer_restart() {
         let ledger = q.delivery_ledger(SpoolClass::SecurityAudit).unwrap();
         assert_eq!(ledger.len(), 1);
         assert_eq!(ledger[0].state, expected);
+        let saved = std::fs::read(&ledger[0].path).unwrap();
         let w = SpoolWriter::start(q, 1).unwrap();
         assert!(
             matches!(w.send(&sink,observed(123)).await,Err(SinkError::Rejected(s)) if s=="duplicate_delivery")
@@ -50,6 +49,8 @@ async fn receipt_and_partial_rejection_survive_writer_restart() {
             ledger,
             make().delivery_ledger(SpoolClass::SecurityAudit).unwrap()
         );
+        assert_eq!(std::fs::read(&ledger[0].path).unwrap(), saved);
+        server.only_request();
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

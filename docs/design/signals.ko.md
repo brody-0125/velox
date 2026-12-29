@@ -16,7 +16,7 @@
 
 | ID | 보장할 동작 | 테스트 |
 | --- | --- | --- |
-| SIG-01 | 신호 정의가 중복되거나 범위가 잘못되면 레지스트리를 거부합니다. | [`rejects_duplicate_and_invalid_range`](../../crates/signals/velox-canonical-validate/src/lib.rs) |
+| SIG-01 | 신호 이름이 중복되거나 범위의 하한이 상한보다 크거나 같으면 레지스트리를 거부합니다. 두 오류가 겹치면 각각 한 번씩 보고합니다. | [`rejects_duplicate_name_alone`](../../crates/signals/velox-canonical-validate/src/lib.rs), [`rejects_equal_or_reversed_range`](../../crates/signals/velox-canonical-validate/src/lib.rs), [`rejects_duplicate_and_invalid_range`](../../crates/signals/velox-canonical-validate/src/lib.rs) |
 | SIG-02 | 입력 행의 형식이 잘못되면 앞의 정상 행도 게시하지 않습니다. | [`replay_rejects_null_and_missing_without_publishing_the_valid_prefix`](../../crates/runtime/velox-runtime/tests/wheel_speed_replay.rs) |
 | SIG-03 | 허용 범위의 양 끝과 유효 시간의 경계를 포함합니다. | [`replay_age_and_range_limits_are_inclusive`](../../crates/runtime/velox-runtime/tests/wheel_speed_replay.rs) |
 | SIG-04 | 만료되거나 유효하지 않거나 미래 시각인 프레임을 정상 값으로 변환하지 않습니다. | [`stale_invalid_and_future_never_project_as_ok`](../../crates/signals/velox-vss-adapter/src/lib.rs) |

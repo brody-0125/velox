@@ -217,7 +217,7 @@ impl Receiver {
                 .keys()
                 .find(|(id, name)| *id == source && *name == sample.channel)
                 .copied()
-                .ok_or(io_error("unbound source or channel"))?;
+                .ok_or_else(|| io_error("unbound source or channel"))?;
             let position = Position {
                 generation: session.generation,
                 sequence: sample.sequence,
@@ -303,7 +303,9 @@ pub fn measurement_replay(yaml: &str, bytes: &[u8]) -> io::Result<Vec<u8>> {
         return Err(io_error("measurement input too large"));
     }
     let mut lines = bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty());
-    let header = lines.next().ok_or(io_error("no measurement manifest"))?;
+    let header = lines
+        .next()
+        .ok_or_else(|| io_error("no measurement manifest"))?;
     if header.len() > 16384 {
         return Err(io_error("manifest too large"));
     }

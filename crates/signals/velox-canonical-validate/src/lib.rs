@@ -274,17 +274,56 @@ signals:
             matches!(build_artifact_with_sha256(&m),Err(e) if e.iter().any(|x| matches!(x,CanonicalError::ForbiddenCandidateKey{..})))
         );
     }
+
+    fn duplicate_name_error() -> CanonicalError {
+        CanonicalError::DuplicateSignal {
+            signal: "vehicle_speed".into(),
+        }
+    }
+
+    fn invalid_range_error() -> CanonicalError {
+        CanonicalError::InvalidSignalSpec {
+            signal: "vehicle_speed".into(),
+            reason: "invalid range".into(),
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_name_alone() {
+        let mut m = model();
+        let duplicate = m["signals"][0].clone();
+        m["signals"].as_array_mut().unwrap().push(duplicate);
+        assert_eq!(
+            validate_canonical_model(&m),
+            Err(vec![duplicate_name_error()])
+        );
+    }
+
+    #[test]
+    fn rejects_equal_or_reversed_range() {
+        for range in [[5, 5], [6, 5]] {
+            let mut m = model();
+            m["signals"][0]["valid_range"] = json!(range);
+            assert_eq!(
+                validate_canonical_model(&m),
+                Err(vec![invalid_range_error()]),
+                "range {range:?}"
+            );
+        }
+    }
+
     #[test]
     fn rejects_duplicate_and_invalid_range() {
         let mut m = model();
         let mut sig = m["signals"][0].clone();
         sig["valid_range"] = json!([5, 5]);
         m["signals"].as_array_mut().unwrap().push(sig);
-        assert!(validate_canonical_model(&m)
-            .unwrap_err()
-            .iter()
-            .any(|x| matches!(x, CanonicalError::DuplicateSignal { .. })));
+        let errors = validate_canonical_model(&m).unwrap_err();
+        assert_eq!(errors.len(), 2);
+        assert!(errors.contains(&duplicate_name_error()));
+        assert!(errors.contains(&invalid_range_error()));
     }
+
     #[test]
     fn deterministic_signal_order() {
         let mut m = model();

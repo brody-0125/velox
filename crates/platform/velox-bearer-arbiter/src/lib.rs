@@ -261,10 +261,29 @@ mod tests {
         assert!(a.allowed_classes(false, Kl30State::Normal).is_empty());
         assert_eq!(a.step(&obs(10002)), BearerState::Offline);
     }
+
+    fn assert_new_cycle_dwell(a: &mut BearerArbiter) {
+        let mut next = LinkObservation {
+            billing_cycle_id: "next",
+            ..obs(24_000)
+        };
+        assert_eq!(a.step(&next), BearerState::Offline);
+        next.now_boot_ms = 33_999;
+        assert_eq!(a.step(&next), BearerState::Offline);
+        next.now_boot_ms = 34_000;
+        assert_eq!(a.step(&next), BearerState::CellularActive);
+    }
+
+    #[test]
+    fn cellular_dwell_includes_the_exact_threshold() {
+        let mut a = BearerArbiter::new(ArbiterConfig::default());
+        assert_new_cycle_dwell(&mut a);
+    }
+
     #[test]
     fn hard_cap_latched_until_trusted_cycle() {
         let mut a = BearerArbiter::new(ArbiterConfig::default());
-        a.step(&obs(0));
+        assert_eq!(a.step(&obs(0)), BearerState::Offline);
         let mut o = obs(10000);
         o.cell_used_mb_month = 6000.;
         assert_eq!(a.step(&o), BearerState::CellularCappedHard);
@@ -276,7 +295,9 @@ mod tests {
         o = obs(13000);
         assert_eq!(a.step(&o), BearerState::Offline);
         assert_eq!(a.step(&obs(23000)), BearerState::CellularCappedHard);
+        assert_new_cycle_dwell(&mut a);
     }
+
     #[test]
     fn unverified_wifi_cannot_forward() {
         let mut a = BearerArbiter::new(ArbiterConfig::default());

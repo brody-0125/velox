@@ -81,12 +81,16 @@ mod native {
     impl Session {
         pub fn open(locator: &str, listen: bool) -> Result<Self, Error> {
             let loc = CString::new(locator).map_err(|_| Error::InvalidConfig)?;
-            // C owns the allocated handle; locator is consumed synchronously.
+            // SAFETY: loc is NUL-terminated and live through velox_open.
+            // The pinned zp_config_insert copies it into the native configuration.
             let h = unsafe { velox_open(loc.as_ptr(), u8::from(listen)) };
             NonNull::new(h).map(Self).ok_or(Error::Open)
         }
         pub fn put(&mut self, key: &str, payload: &[u8]) -> Result<(), Error> {
             let k = CString::new(key).map_err(|_| Error::InvalidConfig)?;
+            // SAFETY: The handle, NUL-terminated key and payload live through the call.
+            // The shim uses a borrowed key view and z_bytes_copy_from_buf copies
+            // payload.len() bytes into owned storage before z_put.
             let rc =
                 unsafe { velox_put(self.0.as_ptr(), k.as_ptr(), payload.as_ptr(), payload.len()) };
             if rc == 0 {
@@ -97,6 +101,9 @@ mod native {
         }
         pub fn subscribe(&mut self, key: &str) -> Result<(), Error> {
             let k = CString::new(key).map_err(|_| Error::InvalidConfig)?;
+            // SAFETY: k backs the NUL-terminated key view until Zenoh copies it
+            // for the subscription. The callback uses the stable C allocation
+            // owned by this Session as its context.
             let rc = unsafe { velox_subscribe(self.0.as_ptr(), k.as_ptr()) };
             if rc == 0 {
                 Ok(())
@@ -107,6 +114,9 @@ mod native {
         pub fn poll(&mut self) -> Result<(Option<Vec<u8>>, u64), Error> {
             let mut buffer = vec![0u8; super::MAX_WIRE_BATCH];
             let mut drops = 0;
+            // SAFETY: Both outputs are exclusive for this call. velox_poll checks
+            // capacity before copying. Under the same mutex, on_sample bounds the
+            // stored length by V_RX_CAP. We check the return value before truncating.
             let n = unsafe {
                 velox_poll(
                     self.0.as_ptr(),
@@ -127,6 +137,9 @@ mod native {
     }
     impl Drop for Session {
         fn drop(&mut self) {
+            // SAFETY: This Session is the sole owner of the non-null handle.
+            // velox_close drops the subscriber and session before freeing it.
+            // Zenoh shutdown must finish all callbacks using the handle first.
             unsafe { velox_close(self.0.as_ptr()) }
         }
     }

@@ -119,9 +119,22 @@ fn retained(
 }
 
 impl PersistentTelemetryQueue {
-    /// Requires the persistent store even when tmpfs is available. No network
-    /// operation is safe if a restart could forget an outstanding attempt.
-    /// None means that the batch was retained as not-sent on fallback.
+    /// Stages one ordered batch before an HTTP request.
+    ///
+    /// `Ok(Some(pending))` means the persistent journal records the batch as
+    /// [unknown](DeliveryState::Unknown). Consume the handle with
+    /// [`Self::expire_http_before_send`] if the clock authorization expires
+    /// before sending, or [`Self::acknowledge_http`] after verifying the response.
+    /// If the outcome is uncertain, drop the handle and leave the record unknown.
+    ///
+    /// `Ok(None)` means the fallback store retained the batch as `not-sent`.
+    /// Do not send it, since a restart could erase the fallback record.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid input, an existing delivery ID, exceeded
+    /// limits or a storage failure that prevents staging or fallback. Do not
+    /// send on error. Check [`Self::delivery_ledger`] after an uncertain write.
     pub fn stage_http(
         &mut self,
         class: SpoolClass,
@@ -215,8 +228,14 @@ impl PersistentTelemetryQueue {
         Ok(None)
     }
 
-    /// Only call after verifying the endpoint response. A failed commit must
-    /// be inspected via the ledger, never treated as permission to retry.
+    /// Consumes the pending handle and replaces the batch with a receipt.
+    /// Call only after verifying the endpoint response.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the digest is invalid, the journal no longer matches
+    /// the handle or the receipt cannot be persisted. Check [`Self::delivery_ledger`]
+    /// before reconciling the result. Never resend on a failed acknowledgement.
     pub fn acknowledge_http(
         &mut self,
         pending: PendingDelivery,
@@ -228,8 +247,38 @@ impl PersistentTelemetryQueue {
         self.finish_http(pending, Some(response_sha256))
     }
 
-    /// Only before the first HTTP execution. Preserve the full payload and
-    /// the duplicate barrier when fsync outlives the time authorization.
+    /// Marks a staged batch as [expired](DeliveryState::ClockExpired) when
+    /// clock authorization lapses before the first HTTP request. The journal
+    /// retains the full payload and continues to block duplicate submissions.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the journal no longer matches the handle or the
+    /// update cannot be persisted. Check [`Self::delivery_ledger`] for the
+    /// recorded state. Do not send the batch.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::io;
+    /// use velox_spool::{PendingDelivery, PersistentTelemetryQueue};
+    ///
+    /// fn expire_once(q: &mut PersistentTelemetryQueue, p: PendingDelivery) -> io::Result<()> {
+    ///     q.expire_http_before_send(p)
+    /// }
+    /// ```
+    ///
+    /// The first call moves the handle, so a second call cannot reuse it (E0382).
+    ///
+    /// ```compile_fail
+    /// use std::io;
+    /// use velox_spool::{PendingDelivery, PersistentTelemetryQueue};
+    ///
+    /// fn expire_twice(q: &mut PersistentTelemetryQueue, p: PendingDelivery) -> io::Result<()> {
+    ///     q.expire_http_before_send(p)?;
+    ///     q.expire_http_before_send(p)
+    /// }
+    /// ```
     pub fn expire_http_before_send(&mut self, pending: PendingDelivery) -> io::Result<()> {
         self.finish_http(pending, None)
     }
