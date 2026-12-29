@@ -6,8 +6,10 @@ use velox_bridge::GuardedEvent;
 use velox_os_adapters::host_clock::{self, ClockEvidence};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 
+mod error;
 mod receipt;
 mod writer;
+pub use error::RejectionKind;
 use writer::Store;
 pub use writer::{SpoolWriter, WriterMetrics};
 
@@ -189,13 +191,13 @@ impl ResilientOtlpHttpSink {
         // even when they were assembled outside OtlpExportPipeline.
         if events.iter().any(|e| !e.time_trusted()) {
             persist(&mut spool, events, urgent, "local-only").await?;
-            return Err(SinkError::Rejected("untrusted_time".into()));
+            return Err(RejectionKind::UntrustedTime.rejected());
         }
         let needs_clock = self.off_host || recheck;
         let clock_ok = || !needs_clock || current.is_some_and(ClockEvidence::trusted_now);
         if needs_clock && (!clock_ok() || events.iter().any(|e| !e.host_time_checked())) {
             persist(&mut spool, events, urgent, "not-sent").await?;
-            return Err(SinkError::Rejected("unverified_host_time".into()));
+            return Err(RejectionKind::UnverifiedHostTime.rejected());
         }
         // Retain the checked envelopes until an endpoint acceptance is observed.
         let request = self.client.post(self.endpoint.clone()).header(
@@ -206,7 +208,7 @@ impl ResilientOtlpHttpSink {
             Some((original, batch)) => {
                 if !batch.time_trusted() || !batch.matches_batch(original) {
                     persist(&mut spool, events, urgent, "not-sent").await?;
-                    return Err(SinkError::Rejected("batch_mismatch".into()));
+                    return Err(RejectionKind::BatchMismatch.rejected());
                 }
                 request
                     .header("Content-Type", "application/x-ndjson")
@@ -221,7 +223,7 @@ impl ResilientOtlpHttpSink {
                 let spans = spans.map_err(SinkError::Serialize)?;
                 if spans.iter().any(|s| !s.is_object()) {
                     persist(&mut spool, events, urgent, "not-sent").await?;
-                    return Err(SinkError::Rejected("invalid_span".into()));
+                    return Err(RejectionKind::InvalidSpan.rejected());
                 }
                 request.json(&resource_spans(spans))
             }
@@ -236,11 +238,11 @@ impl ResilientOtlpHttpSink {
         let wire = request
             .body()
             .and_then(reqwest::Body::as_bytes)
-            .ok_or_else(|| SinkError::Rejected("missing_wire_body".into()))?;
+            .ok_or_else(|| RejectionKind::MissingWireBody.rejected())?;
         let records = records(events)?;
         if let ExportOutcome::SendBatchCompressed { batch, .. } = &outcome {
             if !batch.claim_delivery() {
-                return Err(SinkError::Rejected("duplicate_delivery".into()));
+                return Err(RejectionKind::DuplicateDelivery.rejected());
             }
         }
         let endpoint = self.endpoint.as_str().as_bytes();
@@ -256,7 +258,7 @@ impl ResilientOtlpHttpSink {
         }
         .map_err(|e| {
             if e.kind() == io::ErrorKind::AlreadyExists {
-                SinkError::Rejected("duplicate_delivery".into())
+                RejectionKind::DuplicateDelivery.rejected()
             } else {
                 SinkError::Spool(e)
             }
@@ -269,7 +271,7 @@ impl ResilientOtlpHttpSink {
             pending
                 .id()
                 .parse()
-                .map_err(|_| SinkError::Rejected("invalid_delivery_id".into()))?,
+                .map_err(|_| RejectionKind::InvalidDeliveryId.rejected())?,
         );
         // No HTTP operation has started. Distinguish this case from an
         // ambiguous transport failure without removing the duplicate barrier.
@@ -291,7 +293,7 @@ impl ResilientOtlpHttpSink {
                 .apply(move |q| q.expire_http_before_send(pending))
                 .await
                 .map_err(SinkError::Spool)?;
-            return Err(SinkError::Rejected("expired_host_time".into()));
+            return Err(RejectionKind::ExpiredHostTime.rejected());
         }
         let response = self
             .client
