@@ -2,6 +2,7 @@
 pub mod histogram;
 pub mod observability;
 pub mod otel_ctx;
+pub mod sampling;
 pub mod trace_ring;
 pub use histogram::{HistogramSnapshot, LatencyHistogramNs, LockFreeLogHistogram};
 pub use observability::{FaultCounters, HdrLiteHistogram};
