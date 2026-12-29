@@ -1,4 +1,5 @@
 //! Private fixture contracts. A missing number is never synthesized.
+mod session;
 use crate::{io_error, provider::scaled};
 use serde::{Deserialize, Serialize};
 use std::io;
