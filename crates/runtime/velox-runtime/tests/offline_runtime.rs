@@ -28,12 +28,12 @@ impl Fixture {
         }
     }
     fn inputs(&self) {
-        let yaml = include_str!("../../../canonical_model/signals.yaml")
+        let yaml = include_str!("../../../../canonical_model/signals.yaml")
             .replace("default_ttl_ms: 100", "default_ttl_ms: 10000");
         fs::write(self.root.join("model.yaml"), yaml).unwrap();
         fs::write(
             self.root.join("replay.jsonl"),
-            include_str!("../../../examples/replay.jsonl"),
+            include_str!("../../../../examples/replay.jsonl"),
         )
         .unwrap();
     }
@@ -197,7 +197,7 @@ fn bad_input_is_rejected_before_mapping_creation() {
 }
 #[test]
 fn invalid_model_and_quality_are_rejected() {
-    let yaml = include_str!("../../../canonical_model/signals.yaml");
+    let yaml = include_str!("../../../../canonical_model/signals.yaml");
     assert!(Catalog::from_yaml(&yaml.replace("signal_id: 102", "signal_id: 101")).is_err());
     let c = Catalog::from_yaml(yaml).unwrap();
     assert!(c.normalize(101, 10., 3).is_err());

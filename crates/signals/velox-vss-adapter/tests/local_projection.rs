@@ -17,7 +17,7 @@ fn real_posix_consumer_emits_local_json_and_refuses_reverse_mode() {
             .unwrap()
             .as_nanos()
     );
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut producer = PosixSpmrMapping::create(&name, 8).unwrap();
     let now = VehicleOsAdapter::read_boottime_ns().unwrap();
     producer

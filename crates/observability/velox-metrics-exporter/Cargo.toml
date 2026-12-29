@@ -10,10 +10,10 @@ sha2.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
 velox-metrics-ns = { path = "../velox-metrics-ns" }
-velox-os-adapters = { path = "../velox-os-adapters" }
-velox-bridge = { path = "../velox-bridge" }
-velox-contracts = { path = "../velox-contracts" }
-velox-spool = { path = "../velox-spool" }
+velox-os-adapters = { path = "../../platform/velox-os-adapters" }
+velox-bridge = { path = "../../delivery/velox-bridge" }
+velox-contracts = { path = "../../signals/velox-contracts" }
+velox-spool = { path = "../../delivery/velox-spool" }
 
 [lints]
 workspace = true

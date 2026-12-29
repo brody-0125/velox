@@ -8,7 +8,7 @@ serde_json.workspace = true
 sha2.workspace = true
 zstd.workspace = true
 velox-egress-guard = { path = "../velox-egress-guard" }
-velox-os-adapters = { path = "../velox-os-adapters" }
+velox-os-adapters = { path = "../../platform/velox-os-adapters" }
 velox-spool = { path = "../velox-spool" }
 
 [target.'cfg(target_os = "linux")'.dependencies]

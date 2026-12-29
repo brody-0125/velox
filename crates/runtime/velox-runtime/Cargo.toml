@@ -13,13 +13,13 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 ed25519-dalek.workspace = true
-velox-canonical-validate = { path = "../velox-canonical-validate" }
+velox-canonical-validate = { path = "../../signals/velox-canonical-validate" }
 velox-shm-ipc = { path = "../velox-shm-ipc" }
-velox-os-adapters = { path = "../velox-os-adapters" }
+velox-os-adapters = { path = "../../platform/velox-os-adapters" }
 velox-wasm-host = { path = "../velox-wasm-host", default-features = false }
-velox-metrics-ns = { path = "../velox-metrics-ns" }
-velox-metrics-exporter = { path = "../velox-metrics-exporter" }
-velox-spool = { path = "../velox-spool" }
+velox-metrics-ns = { path = "../../observability/velox-metrics-ns" }
+velox-metrics-exporter = { path = "../../observability/velox-metrics-exporter" }
+velox-spool = { path = "../../delivery/velox-spool" }
 
 [dev-dependencies]
 wat = "1"
@@ -29,8 +29,8 @@ workspace = true
 
 # Synthetic golden-vector cross-crate example, not the runtime dependency path.
 [dev-dependencies.velox-contracts]
-path = "../velox-contracts"
+path = "../../signals/velox-contracts"
 [dev-dependencies.velox-ota-audit]
-path = "../velox-ota-audit"
+path = "../../platform/velox-ota-audit"
 [dev-dependencies.zstd]
 workspace = true

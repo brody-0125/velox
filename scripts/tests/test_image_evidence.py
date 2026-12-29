@@ -42,7 +42,8 @@ def inputs():
             f"{root}@0.1.0": {"source": "workspace", "features": ["aot"] if root == build.RUNTIME else []},
             "serde@1.0.0": {"source": sbom.CRATES_IO, "features": []},
         }
-        graph = build.normal_graph(f"0{root} v0.1.0 (/src/crates/{root})\n1serde v1.0.0", compiler, root)
+        group = "runtime" if root == build.RUNTIME else "signals"
+        graph = build.normal_graph(f"0{root} v0.1.0 (/src/crates/{group}/{root})\n1serde v1.0.0", compiler, root)
         graph["executables"] = {name: build.sha(name.encode()) for name in names}
         graphs[root] = graph
         binaries.update({f"/usr/local/bin/{name}": name.encode() for name in names})

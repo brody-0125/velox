@@ -31,23 +31,23 @@ and [wheel speed replay](local-wheel-signal-catalog.md) for examples.
 
 ## Workspace modules
 
-| Module | Responsibility |
+| Package | Responsibility |
 |---|---|
-| `velox-canonical-validate` | Canonical validation, stable signal IDs and artifact export |
-| `velox-contracts` | Cross-field event validation |
-| `velox-egress-guard` | Concrete key and scrubbed-envelope checks |
-| `velox-bearer-arbiter` | Observed link, power and quota policy decisions |
-| `velox-os-adapters` | Linux boot clock and injectable operating-system observations |
-| `velox-spool` | Bounded segmented persistence, fallback and recovery |
-| `velox-bridge` | Guarded events, batching and Zstd dictionary compression |
-| `velox-metrics-ns` | Atomic histograms, trace context and trace ring |
-| `velox-metrics-exporter` | Sampling, OTLP JSON and resilient HTTP sink |
-| `velox-shm-ipc` | In-process and Linux POSIX SPSC/SPMR rings |
-| `velox-wasm-host` | Bounded Wasmtime execution and verified native artifact loading |
-| `velox-ota-audit` | Offline signature, digest, compatibility and replay checks |
-| `velox-vss-adapter` | Canonical-to-VSS read-only local projection |
-| `velox-zenoh-sys` | Optional native Zenoh-pico loopback transport |
-| `velox-runtime` | Finite replay and independent observer executables |
+| [`velox-canonical-validate`](package-layout.md#velox-canonical-validate) | Canonical validation, stable signal IDs and artifact export |
+| [`velox-contracts`](package-layout.md#velox-contracts) | Cross-field event validation |
+| [`velox-egress-guard`](package-layout.md#velox-egress-guard) | Concrete key and scrubbed-envelope checks |
+| [`velox-bearer-arbiter`](package-layout.md#velox-bearer-arbiter) | Observed link, power and quota policy decisions |
+| [`velox-os-adapters`](package-layout.md#velox-os-adapters) | Linux boot clock and injectable operating-system observations |
+| [`velox-spool`](package-layout.md#velox-spool) | Bounded segmented persistence, fallback and recovery |
+| [`velox-bridge`](package-layout.md#velox-bridge) | Guarded events, batching and Zstd dictionary compression |
+| [`velox-metrics-ns`](package-layout.md#velox-metrics-ns) | Atomic histograms, trace context and trace ring |
+| [`velox-metrics-exporter`](package-layout.md#velox-metrics-exporter) | Sampling, OTLP JSON and resilient HTTP sink |
+| [`velox-shm-ipc`](package-layout.md#velox-shm-ipc) | In-process and Linux POSIX SPSC/SPMR rings |
+| [`velox-wasm-host`](package-layout.md#velox-wasm-host) | Bounded Wasmtime execution and verified native artifact loading |
+| [`velox-ota-audit`](package-layout.md#velox-ota-audit) | Offline signature, digest, compatibility and replay checks |
+| [`velox-vss-adapter`](package-layout.md#velox-vss-adapter) | Canonical-to-VSS read-only local projection |
+| [`velox-zenoh-sys`](package-layout.md#velox-zenoh-sys) | Optional native Zenoh-pico loopback transport |
+| [`velox-runtime`](package-layout.md#velox-runtime) | Finite replay and independent observer executables |
 
 ## Interprocess communication
 

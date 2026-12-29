@@ -45,7 +45,7 @@ Stale and invalid observations have a null value and a null rule score. Check `m
 
 ## Architecture
 
-The [replay supervisor](crates/velox-runtime/src/cli/sealed_replay.rs) validates the input, seals the frames in a Linux `memfd` and runs each observer in turn.
+The [replay supervisor](crates/runtime/velox-runtime/src/cli/sealed_replay.rs) validates the input, seals the frames in a Linux `memfd` and runs each observer in turn.
 
 ```mermaid
 flowchart TD
@@ -77,6 +77,8 @@ python3 -m unittest discover -s scripts/tests -v
 See [verification and benchmarks](docs/validation.md), [runtime CI](docs/ci-verification.md) and [advisory reports](docs/evidence-ci.md) for tested revisions, optional checks and measurement limits.
 
 ## Documentation
+
+Use the [package layout](docs/package-layout.md) to find the Rust module and tests behind a behavior.
 
 - **Signals** — [Observation contracts](docs/contracts.md), [SDV profile](docs/sdv-observation-profile.md), [typed fixtures](docs/typed-observation-contract.md) and [IDL trade-offs](docs/observation-idl-review.md)
 - **Vehicle configurations** — [Blueprint catalog](docs/vehicle-blueprint.md), [diagrams](docs/vehicle-blueprint-renderer.md), [revision comparison](docs/vehicle-blueprint-diff.md) and [evidence](docs/vehicle-blueprint-evidence.md)

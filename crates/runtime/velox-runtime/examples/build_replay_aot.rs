@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     std::fs::create_dir(&dir)?;
     let wasm = wat::parse_str(include_str!(
-        "../../../examples/sentinel_observation_score.wat"
+        "../../../../examples/sentinel_observation_score.wat"
     ))?;
     let bytes = PooledWasmHost::precompile_module(&wasm).map_err(velox_runtime::io_error)?;
     let m = AotManifest {
