@@ -19,3 +19,32 @@ eit-event/1은 전달과 tick을 구별합니다. 전달에는 원본 eit-source
 미등록 세션·바인딩, 버전·구조 오류는 파일 전체를 거부합니다. 측정 오류는 유효한 사건입니다.
 기존 v1은 전체 검증 후 수신 시각을 부여하고 null을 거부합니다. 두 경로를 자동 변환하지 않습니다.
 이 예제는 로컬 합성 시험으로 제한하며 SHM, VSS, Wasm, 외부 반출을 호출하지 않습니다.
+
+## 실행과 검증
+
+Linux에서 잠금 의존성을 준비한 뒤 저장소 루트에서 실행합니다.
+
+```sh
+cargo run --locked --offline -p velox-runtime --example measurement_replay -- canonical_model/signals.yaml examples/measurement-replay.jsonl
+cargo test --locked --offline -p velox-runtime --test measurement_replay
+python3 tests/embedded/test_measurement_replay.py -v
+```
+
+[예제](../examples/measurement-replay.jsonl)의 앞왼쪽 바퀴는 정상 표본 세 번째에 12.5 m/s로 공개됩니다.
+편차는 0.3 m/s입니다. 네 번째 비활성 통지가 값을 지우며 마지막 tick은 표본을 추가하지 않습니다.
+[통합 입력](../tests/embedded/README.ko.md)을 쓰는 호스트 검사는 E01–E19와 E22의 유한 파일 오류를 다룹니다.
+E09는 같은 수신기에서 세대를 전환합니다. 실제 송신 프로세스 재시작, 실시간 큐, IPC는 시험하지 않습니다.
+
+## 형식과 한도
+
+입력과 출력은 각각 최대 16 MiB입니다. 헤더는 16 KiB, 사건은 한 건에 4 KiB이며 최대 4,096건입니다.
+세션은 1–32개로 제한합니다. 가상 시계는 sim-a와 sim-b를 사용합니다.
+현재 시각의 불확실성 필드는 필수이며 모르면 null로 둡니다.
+바퀴 신호는 레지스트리의 범위와 TTL을 사용합니다. GNSS 테스트는 0–100 m/s, 100 ms를 가정합니다.
+잘못된 값 지수는 입력 형식 오류로 거부합니다. 알려진 위치에서 단위가 잘못된 경우 구독을 무효화합니다.
+
+사건마다 등록한 구독을 순회합니다. 채널이 많으면 출력 한도에 먼저 도달할 수 있습니다.
+각 행에는 입력 위치와 구독별 마지막 위치를 구분해 표시합니다.
+초기 상태는 품질이 null이고 복구 중과 측정 오류는 INVALID입니다.
+시간 초과와 TTL 경계 중첩은 STALE입니다. 만료된 구간은 판정 당시의 근거를 보존합니다.
+Fresh인 경우에만 OK와 값을 제공합니다. 중복 입력 시 정상값이 남아 있어도 새 표본으로 세지 않습니다.

@@ -48,3 +48,53 @@ Unknown versions, bindings, sessions, extra fields or malformed records
 reject the file with no decision output. Simulated measurement faults
 are data. v1 rejects null and defers boot-clock sampling until all rows
 validate. Its synthetic equivalence test only converts representable values.
+
+## Run and verify
+
+Use the locked Linux toolchain and fetch dependencies once. From the repository root:
+
+```sh
+cargo run --locked --offline -p velox-runtime --example measurement_replay -- canonical_model/signals.yaml examples/measurement-replay.jsonl
+cargo test --locked --offline -p velox-runtime --test measurement_replay
+python3 tests/embedded/test_measurement_replay.py -v
+```
+
+The [example](../examples/measurement-replay.jsonl) reports two recovering
+views for `7/front_left`, then 12.5 m/s with deviation 0.3 m/s. Disabling
+the channel revokes the reading. The last tick does not produce a sample.
+The [host suite](../tests/embedded/test_measurement_replay.py) builds the
+Rust example and checks [the shared vectors](../tests/embedded/README.md)
+plus synthetic E01–E19 and the malformed-file portion of E22.
+E09 changes the admitted session in one receiver. No sender process is
+started or restarted. E20–E21, live E22 and E23 need separate infrastructure.
+
+## Compatibility and limits
+
+The [provider handoff](signal-providers.md) reports scale faults for typed
+input. The narrower host file format rejects an incorrect reading exponent
+before routing. A wrong unit on a known channel reaches the subscription.
+An input failure returns no trace. The CLI prints only after successful evaluation.
+This does not provide atomic filesystem or pipe writes after evaluation.
+
+| Limit | Fixture setting |
+| --- | --- |
+| Bytes | 16 MiB input, 16 MiB result, 16 KiB header and 4 KiB per event |
+| State | 1–32 fixture sessions, up to four channels per source, 1–4,096 events |
+| Time | Nanoseconds on sim-a or sim-b. Current uncertainty is required and can be null. |
+| GNSS | Local GroundSpeed, 0–100 m/s and 100 ms TTL. Internal ID zero never enters the registry. |
+| Ordering | The builder checks original order. Delivery gaps do not reset recovery until expiry. |
+
+The receiver scans all configured views per event. Long schedules with many
+sources may reach the output byte limit first. A quiet channel expires on a
+tick or another delivery. A position consumed by a rejection cannot be fixed
+by replaying the same sequence. A source restart removes sibling views without
+inventing positions. The age interval on an expired view records the rejection
+boundary, not a running timer. Replaying an older generation cannot revoke a
+current reading.
+
+Each row carries the event index and virtual time. For deliveries the session,
+channel and sequence identify the input. The separate views map identifies the
+last position for each source/channel. NoData has null quality. Recovering
+and non-temporal failures project to INVALID. Expiry and a TTL straddled
+by uncertainty project to STALE. Only Fresh projects to OK with a value.
+Never treat an ignored input as a new sample just because the view is fresh.
