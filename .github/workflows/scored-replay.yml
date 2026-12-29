@@ -7,6 +7,8 @@ on:
       - 'crates/runtime/velox-runtime/src/replay_rule.rs'
       - 'scripts/check-scored-replay.sh'
       - 'scripts/check_scored_schedule.py'
+      - 'scripts/scored_replay_evidence.py'
+      - 'scripts/tests/test_scored_evidence.py'
       - 'tests/replay/**'
 permissions:
   contents: read

@@ -6,6 +6,7 @@
 
 | 기록 | 상태 |
 | --- | --- |
+| [0005 채점 재생 완료](0005-scored-evidence.ko.md) | Proposed |
 | [0001 패키지 배치](0001-workspace-groups.ko.md) | Accepted, 병합 후 작성 |
 
 ## 언제 작성하는가

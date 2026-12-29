@@ -17,3 +17,12 @@ export CARGO_TARGET_DIR="$work/target"
 (cd "$work" && cargo test --locked --offline -p velox-runtime --example scored_schedule)
 python3 "$here/scripts/check_scored_schedule.py" "$work/target/debug/examples/scored_schedule" \
     "$work/canonical_model/signals.yaml" "$embedded/tests/embedded"
+binary="$work/target/debug/examples/scored_schedule"
+python3 "$here/tests/replay/quality_scenarios.py" "$binary" "$work/scripts/tests/test_measurement_replay.py"
+if [[ $# == 4 ]]; then
+    python3 "$here/scripts/scored_replay_evidence.py" capture "$binary" \
+        "$work/canonical_model/signals.yaml" "$3" "$4"
+elif [[ $# != 2 ]]; then
+    echo "expected QUALITY EMBEDDED [SCHEDULE NEW_OUTPUT]" >&2
+    exit 2
+fi
