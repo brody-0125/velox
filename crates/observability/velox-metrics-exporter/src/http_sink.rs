@@ -7,6 +7,9 @@ use velox_os_adapters::host_clock::{self, ClockEvidence};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 
 mod receipt;
+mod writer;
+pub use writer::{SpoolWriter, WriterMetrics};
+use writer::Store;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireFormat {
@@ -145,7 +148,7 @@ impl ResilientOtlpHttpSink {
         spool: &mut PersistentTelemetryQueue,
         current: Option<&ClockEvidence>,
     ) -> Result<SinkReceipt, SinkError> {
-        self.send_checked(outcome, spool, current, false).await
+        self.send_checked(outcome, Store::Inline(spool), current, false).await
     }
 
     /// Opt in to a second local chronyd reading on the Tokio blocking pool
@@ -157,20 +160,20 @@ impl ResilientOtlpHttpSink {
         spool: &mut PersistentTelemetryQueue,
         current: &ClockEvidence,
     ) -> Result<SinkReceipt, SinkError> {
-        self.send_checked(outcome, spool, Some(current), true).await
+        self.send_checked(outcome, Store::Inline(spool), Some(current), true).await
     }
 
     async fn send_checked(
         &self,
         outcome: ExportOutcome,
-        spool: &mut PersistentTelemetryQueue,
+        mut spool: Store<'_>,
         current: Option<&ClockEvidence>,
         recheck: bool,
     ) -> Result<SinkReceipt, SinkError> {
         let (events, gateway, urgent) = match &outcome {
             ExportOutcome::Dropped | ExportOutcome::Buffered => return Ok(SinkReceipt::NoSend),
             ExportOutcome::LocalOnly(e) => {
-                persist(spool, slice::from_ref(e), true, "local-only")?;
+                persist(&mut spool, slice::from_ref(e), true, "local-only").await?;
                 return Ok(SinkReceipt::LocallyPersisted);
             }
             ExportOutcome::SendImmediateRaw(e) => (slice::from_ref(e), None, true),
@@ -183,13 +186,13 @@ impl ResilientOtlpHttpSink {
         // ExportOutcome is public. Validate the actual records and bytes being sent
         // even when they were assembled outside OtlpExportPipeline.
         if events.iter().any(|e| !e.time_trusted()) {
-            persist(spool, events, urgent, "local-only")?;
+            persist(&mut spool, events, urgent, "local-only").await?;
             return Err(SinkError::Rejected("untrusted_time".into()));
         }
         let needs_clock = self.off_host || recheck;
         let clock_ok = || !needs_clock || current.is_some_and(ClockEvidence::trusted_now);
         if needs_clock && (!clock_ok() || events.iter().any(|e| !e.host_time_checked())) {
-            persist(spool, events, urgent, "not-sent")?;
+            persist(&mut spool, events, urgent, "not-sent").await?;
             return Err(SinkError::Rejected("unverified_host_time".into()));
         }
         // Retain the checked envelopes until an endpoint acceptance is observed.
@@ -200,7 +203,7 @@ impl ResilientOtlpHttpSink {
         let request = match gateway {
             Some((original, batch)) => {
                 if !batch.time_trusted() || !batch.matches_batch(original) {
-                    persist(spool, events, urgent, "not-sent")?;
+                    persist(&mut spool, events, urgent, "not-sent").await?;
                     return Err(SinkError::Rejected("batch_mismatch".into()));
                 }
                 request
@@ -215,7 +218,7 @@ impl ResilientOtlpHttpSink {
                 let spans: Result<Vec<Value>, _> = events.iter().map(span_from_event).collect();
                 let spans = spans.map_err(SinkError::Serialize)?;
                 if spans.iter().any(|s| !s.is_object()) {
-                    persist(spool, events, urgent, "not-sent")?;
+                    persist(&mut spool, events, urgent, "not-sent").await?;
                     return Err(SinkError::Rejected("invalid_span".into()));
                 }
                 request.json(&resource_spans(spans))
@@ -238,13 +241,15 @@ impl ResilientOtlpHttpSink {
                 return Err(SinkError::Rejected("duplicate_delivery".into()));
             }
         }
-        let pending = spool
-            .stage_http(
-                class(urgent),
-                &records,
-                self.endpoint.as_str().as_bytes(),
-                wire,
-            )
+        let endpoint = self.endpoint.as_str().as_bytes();
+        let pending = match &mut spool {
+            Store::Inline(queue) => queue.stage_http(class(urgent), &records, endpoint, wire),
+            Store::Dedicated(_) => {
+                let endpoint = endpoint.to_vec();
+                let wire = wire.to_vec();
+                spool.apply(move |q| q.stage_http(class(urgent), &records, &endpoint, &wire)).await
+            }
+        }
             .map_err(|e| {
                 if e.kind() == io::ErrorKind::AlreadyExists {
                     SinkError::Rejected("duplicate_delivery".into())
@@ -279,7 +284,7 @@ impl ResilientOtlpHttpSink {
         };
         if !authorized {
             spool
-                .expire_http_before_send(pending)
+                .apply(move |q| q.expire_http_before_send(pending)).await
                 .map_err(SinkError::Spool)?;
             return Err(SinkError::Rejected("expired_host_time".into()));
         }
@@ -291,7 +296,7 @@ impl ResilientOtlpHttpSink {
         let response_sha256 =
             receipt::check(response, self.commit_receipt.then_some(&pending)).await?;
         spool
-            .acknowledge_http(pending, response_sha256)
+            .apply(move |q| q.acknowledge_http(pending, response_sha256)).await
             .map_err(SinkError::Spool)?;
         Ok(SinkReceipt::AcceptedByHttpEndpoint)
     }
@@ -313,8 +318,8 @@ fn records(events: &[GuardedEvent]) -> Result<Vec<Value>, SinkError> {
         })
         .collect()
 }
-fn persist(
-    queue: &mut PersistentTelemetryQueue,
+async fn persist(
+    queue: &mut Store<'_>,
     events: &[GuardedEvent],
     urgent: bool,
     delivery: &str,
@@ -324,7 +329,7 @@ fn persist(
         item["delivery"] = json!(delivery);
     }
     queue
-        .append_records(class(urgent), &items, Some(true))
+        .apply(move |q| q.append_records(class(urgent), &items, Some(true))).await
         .map_err(SinkError::Spool)
 }
 #[cfg(test)]
@@ -613,4 +618,5 @@ mod tests {
     }
 
     mod preflight;
+    mod writer;
 }

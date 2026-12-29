@@ -186,6 +186,13 @@ async fn receipt_binds_wire_and_suppresses_duplicates_across_restart() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn killed_sender_preserves_one_complete_batch_and_cannot_automatically_resend() {
+    killed_sender(false).await;
+}
+#[tokio::test]
+async fn killed_writer_preserves_one_complete_batch_and_cannot_automatically_resend() {
+    killed_sender(true).await;
+}
+async fn killed_sender(dedicated:bool) {
     const CHILD: &str = "VELOX_HTTP_KILL_CHILD";
     if let Ok(dir) = std::env::var(CHILD) {
         let dir = std::path::PathBuf::from(dir);
@@ -194,12 +201,13 @@ async fn killed_sender_preserves_one_complete_batch_and_cannot_automatically_res
         assert!(url.starts_with("http://127.0.0.1:"));
         let sink = ResilientOtlpHttpSink::new(&url, 30000, WireFormat::VeloxZstdGateway).unwrap();
         let (batch, compressed) = batch(61, true);
-        let _ = sink
-            .send(
-                ExportOutcome::SendBatchCompressed { batch, compressed },
-                &mut queue,
-            )
-            .await;
+        let out=ExportOutcome::SendBatchCompressed { batch, compressed };
+        if dedicated {
+            let w=SpoolWriter::start(queue,1).unwrap();
+            let _=w.send(&sink,out).await;
+        }else{
+            let _=sink.send(out,&mut queue).await;
+        }
         panic!("expected parent to kill this process before any HTTP receipt");
     }
     let root = root();
@@ -207,7 +215,7 @@ async fn killed_sender_preserves_one_complete_batch_and_cannot_automatically_res
     let url = format!("http://{}/v1/traces", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["killed_sender_preserves_one_complete_batch", "--nocapture"])
+        .args([if dedicated {"killed_writer_preserves_one_complete_batch"} else {"killed_sender_preserves_one_complete_batch"}, "--nocapture"])
         .env(CHILD, &root)
         .env("VELOX_TEST_LOCAL_ENDPOINT", &url)
         .spawn()

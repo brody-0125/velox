@@ -1,0 +1,41 @@
+name: Spool I/O comparison
+on:
+  push:
+    branches: [bench/spool-verify-20261229]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - name: Report environment
+        run: |
+          rustc -Vv
+          uname -a
+          nproc
+          lscpu | grep 'Model name'
+          df -T . /tmp /dev/shm
+          cat /sys/fs/cgroup/{memory.max,cpu.max} || true
+      - name: Check formatting and capture normalized sources
+        run: |
+          cargo fmt -p velox-spool -p velox-metrics-exporter
+          python3 - <<'PY'
+          import subprocess,base64,zlib,json
+          from pathlib import Path
+          names=subprocess.check_output(['git','diff','--name-only'],text=True).splitlines()
+          for p in names:
+              print('FMTFILE',p,base64.b64encode(zlib.compress(Path(p).read_bytes())).decode())
+          PY
+      - name: Run exporter and spool tests
+        run: cargo test --locked -p velox-spool -p velox-metrics-exporter
+      - name: Check lints
+        if: always()
+        run: cargo clippy --locked -p velox-spool -p velox-metrics-exporter --all-targets -- -D warnings
