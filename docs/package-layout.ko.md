@@ -22,6 +22,8 @@
 | platform | [velox-bearer-arbiter](package-layout.md#velox-bearer-arbiter) | 통신망 선택과 사용량 한도 |
 | platform | [velox-ota-audit](package-layout.md#velox-ota-audit) | 오프라인 정책과 호환성 검토 |
 
+런타임의 `catalog.rs`는 입력 정규화와 품질 판정을, `observation.rs`는 Wasm 점수 계산을 담당합니다. `cli.rs`에서 입력을 준비한 뒤 [관측 루프](../crates/runtime/velox-runtime/src/cli/observer.rs)가 연결, 손실 집계, 진단 출력과 스풀 기록을 처리합니다. 격리 기록은 `observer/sentinel.rs`에서, 표본 선택과 집계는 `observer/metrics.rs`에서 확인합니다.
+
 신호를 추가할 때는 레지스트리, 런타임의 품질 판정, VSS 매핑 순서로 살펴봅니다. 업로드 문제는 HTTP 응답을 해석하는 exporter와 영속 상태를 관리하는 spool을 함께 확인합니다.
 
 ```bash
