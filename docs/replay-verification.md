@@ -11,3 +11,11 @@ Diagnostics, spool output and sentinel must cover every original sequence. VSS m
 ## Rule execution
 
 The internal evaluator rounds the canonical value times 1,000 to the nearest integer, with ties away from zero. The signed i32 limit applies after rounding. A conversion failure avoids Wasm. The v1 sentinel still presents this case as INVALID. A host fallback records the fault category, fuel and whether this call changed the module to quarantined. Only successful execution carries a score. The rule decides the sign. A raw threshold and a threshold on rounded milli-units can differ near the boundary.
+
+## Logical scoring
+
+The optional JIT example consumes decision JSONL produced by the measurement receiver. Run `cargo run --locked -p velox-runtime --example scored_replay -- decisions.jsonl`. Use trusted receiver output. This consumer checks eligibility and does not authenticate decisions or re-evaluate the source schedule.
+
+Only an accepted delivery whose source/channel view is fresh at exactly its generation and sequence runs the identity rule. A duplicate or tick can leave a fresh value visible without scoring it again. Preserve event order across clock regressions. Reject malformed input before running Wasm. The input and output are each limited to 16 MiB and 16,384 events. This is a finite session with a new host per run. No live IPC, external publication or vehicle commands.
+
+For a single-process test, run `bash scripts/check-scored-replay.sh QUALITY_CHECKOUT EMBEDDED_CHECKOUT`. The check stages the scorer beside the actual receiver in a temporary archive and reads the existing restart and withdrawal schedules. See the pinned revisions in [CI](../.github/workflows/scored-replay.yml). Only the scorer runs Wasm. Once both upstream changes land, both checkout arguments can point to the same integrated revision.
