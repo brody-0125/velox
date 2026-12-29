@@ -1,0 +1,35 @@
+name: Embedded receiver
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/embedded-receiver.yml'
+      - 'tests/embedded/receiver/**'
+      - 'tests/embedded/*.jsonl'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: receiver-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  receiver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ff299e45605dbe08153217abd6a33eb042ef3112
+          path: measurement
+          persist-credentials: false
+      - name: Build pinned Velox test receiver
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          bash tests/embedded/receiver/build.sh measurement "$RUNNER_TEMP/receiver"
+      - name: Compare persistent receiver with finite replay
+        run: python3 tests/embedded/receiver/host.py "$RUNNER_TEMP/receiver"
