@@ -23,7 +23,7 @@ Each row names the consumer and its immediate workspace dependencies. Names omit
 | [canonical-validate](../../crates/signals/velox-canonical-validate/Cargo.toml) | — | — |
 | [contracts](../../crates/signals/velox-contracts/Cargo.toml) | — | — |
 | [vss-adapter](../../crates/signals/velox-vss-adapter/Cargo.toml) | canonical-validate, shm-ipc, os-adapters | — |
-| [runtime](../../crates/runtime/velox-runtime/Cargo.toml) | canonical-validate, shm-ipc, os-adapters, wasm-host, metrics-ns, metrics-exporter, spool | contracts, ota-audit |
+| [runtime](../../crates/runtime/velox-runtime/Cargo.toml) | canonical-validate, shm-ipc, os-adapters, wasm-host, metrics-ns, spool | contracts, ota-audit |
 | [shm-ipc](../../crates/runtime/velox-shm-ipc/Cargo.toml) | metrics-ns | — |
 | [wasm-host](../../crates/runtime/velox-wasm-host/Cargo.toml) | — | — |
 | [metrics-ns](../../crates/observability/velox-metrics-ns/Cargo.toml) | — | — |
@@ -36,12 +36,12 @@ Each row names the consumer and its immediate workspace dependencies. Names omit
 | [bearer-arbiter](../../crates/platform/velox-bearer-arbiter/Cargo.toml) | — | — |
 | [ota-audit](../../crates/platform/velox-ota-audit/Cargo.toml) | — | — |
 
-The workspace has 22 normal and two development-only internal edges. There are no internal build dependencies. The runtime uses the contract and audit packages directly for the [golden vector example](../../crates/runtime/velox-runtime/examples/phase3_vectors.rs). Contracts also reach the runtime transitively through normal dependencies.
+At #73 there were 22 normal internal edges. The workspace now has 21 normal and two development-only internal edges. There are no internal build dependencies. The runtime uses the contract and audit packages directly for the [golden vector example](../../crates/runtime/velox-runtime/examples/phase3_vectors.rs). Both remain development-only for the runtime.
 
 Three distinctions matter when reading this table.
 
 - The runtime launches the VSS executable as a child. The two packages have no direct Cargo edge. Build both for the [default replay](../../scripts/run-local-replay.sh).
-- Runtime code imports sampling types from the exporter. Its normal dependency closure therefore includes the bridge even when replay exports nothing.
+- Runtime and exporter both import sampling from metrics-ns. The runtime no longer pulls in the exporter, bridge, egress guard or contracts through normal edges. See [ADR 0003](../decisions/0003-sampling.md).
 - The native Zenoh package depends on the bridge to implement its sink interface. The bridge can build without the native library. A dependency diagram alone cannot show the direction of a send.
 
 ## Baseline evidence

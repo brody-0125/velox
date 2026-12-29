@@ -1,7 +1,10 @@
 name: Spool I/O comparison
 on:
-  push:
-    branches: [bench/spool-verify-20261229]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/spool-verify.yml'
+      - 'lab/spool/**'
 permissions:
   contents: read
 jobs:
