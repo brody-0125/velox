@@ -109,6 +109,8 @@ Use [`tests/sealed_process.rs`](../crates/runtime/velox-shm-ipc/tests/sealed_pro
 
 The exporter re-exports the sampler at the package root and under `adaptive_sampler`. Runtime code imports it directly from metrics-ns. Check [`http_sink/tests/preflight.rs`](../crates/observability/velox-metrics-exporter/src/http_sink/tests/preflight.rs) and the [retention probe](../crates/observability/velox-metrics-exporter/examples/retention_probe.rs) for transport changes.
 
+[writer.rs](../crates/observability/velox-metrics-exporter/src/http_sink/writer.rs) owns the optional HTTP journal thread, bounded admission and writer metrics. See [writer tests](../crates/observability/velox-metrics-exporter/src/http_sink/tests/writer.rs).
+
 ## Delivery
 
 [Design and regression checks](design/delivery.md)

@@ -26,6 +26,8 @@
 
 신호를 추가할 때는 레지스트리, 런타임의 품질 판정, VSS 매핑 순서로 살펴봅니다. 업로드 문제는 HTTP 응답을 해석하는 exporter와 영속 상태를 관리하는 spool을 함께 확인합니다.
 
+HTTP 전용 스레드와 메트릭은 [writer.rs](../crates/observability/velox-metrics-exporter/src/http_sink/writer.rs)에서 관리합니다.
+
 ```bash
 cargo test --locked --offline -p velox-spool
 cargo tree --locked --offline -e normal -i velox-spool --workspace
