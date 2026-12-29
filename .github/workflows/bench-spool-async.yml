@@ -24,5 +24,19 @@ jobs:
           lscpu | grep 'Model name'
           df -T . /tmp /dev/shm
           cat /sys/fs/cgroup/{memory.max,cpu.max} || true
-      - name: Verify release baseline
-        run: cargo test --release --locked -p velox-metrics-exporter -p velox-spool --lib
+      - name: Generate instrumented sink beside the production method
+        run: python3 lab/spool-io/instrument.py
+      - name: Build comparison and run release suites
+        run: |
+          cargo build --release --locked -p velox-metrics-exporter --example spool_load
+          cargo test --release --locked -p velox-metrics-exporter -p velox-spool --lib
+      - name: Paired load tests
+        run: |
+          set -o pipefail
+          python3 lab/spool-io/run.py | tee spool-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spool-load
+          path: spool-results.txt
+          retention-days: 14
