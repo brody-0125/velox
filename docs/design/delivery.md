@@ -30,6 +30,12 @@ Staging binds the delivery identity, endpoint, wire bytes and count before sendi
 
 The [bounded queue](../../crates/delivery/velox-spool/src/write_budget.rs) accounts for class allowances in each directory and shares one attempt window across primary and fallback storage. Temporary replacement bytes count. A failed attempt can consume allowance without changing the visible segment. Budget counters cover one queue instance. Measure filesystem consumption separately. The [write budget guide](../local-spool-write-budgets.md) covers exhaustion and recovery.
 
+### Admission under the directory lock
+
+[HTTP staging](../../crates/delivery/velox-spool/src/delivery.rs) still checks delivery identity across every class. A [single pass](../../crates/delivery/velox-spool/src/write_budget.rs) counts same-class journal files and bytes. When a write budget is enabled, it counts the same journal bytes, visible segments and temporary files toward the resident limit in that pass. Replacement still charges the new bytes before publishing them. Acknowledgement and recovery take fresh measurements for their own writes.
+
+The count belongs to one locked operation. No cache survives a lock release, another writer or a restart. Work remains linear in the directory size. The [admission tests](../../crates/delivery/velox-spool/tests/delivery.rs) exercise stale temporary files, quota boundaries, invalid links and changes between admissions.
+
 ## Invariants
 
 | ID | Behavior to preserve | Regression test |

@@ -87,6 +87,7 @@ pub struct Subscription {
     candidate: Option<Sample>,
     good: u32,
     unavailable: Option<Unavailable>,
+    pub(crate) bounds: Option<AgeBounds>,
 }
 
 impl Subscription {
@@ -108,17 +109,21 @@ impl Subscription {
             candidate: None,
             good: 0,
             unavailable: None,
+            bounds: None,
         })
     }
 
     fn invalidate(&mut self, why: Unavailable) {
         self.candidate = None;
         self.good = 0;
+        if why != Unavailable::Expired {
+            self.bounds = None;
+        }
         self.unavailable = Some(why);
     }
 
     fn age(
-        &self,
+        &mut self,
         time: FrameTime,
         now: BootStamp,
         uncertainty_ns: Option<u64>,
@@ -129,6 +134,7 @@ impl Subscription {
                 uncertainty_ns.ok_or(Unavailable::UnknownClockUncertainty)?,
             )
             .map_err(Unavailable::CaptureAge)?;
+        self.bounds = Some(age);
         if age.max_ns > self.policy.ttl_ns {
             return Err(Unavailable::Expired);
         }
@@ -172,7 +178,7 @@ impl Subscription {
     }
 
     fn check_observation(
-        &self,
+        &mut self,
         obs: Observation<'_>,
         now: BootStamp,
         uncertainty_ns: Option<u64>,
@@ -216,6 +222,72 @@ impl Subscription {
         Ok(())
     }
 
+    fn begin(
+        &mut self,
+        source: u64,
+        signal_id: u32,
+        position: Position,
+        now: BootStamp,
+        uncertainty_ns: Option<u64>,
+    ) -> Result<(), Ingest> {
+        let clock_regressed = self
+            .last_now
+            .is_some_and(|prev| prev.epoch == now.epoch && now.ns < prev.ns);
+        self.advance(now, uncertainty_ns);
+        if clock_regressed {
+            return Err(Ingest::Rejected(Unavailable::ClockDiscontinuity));
+        }
+        if source != self.policy.source || signal_id != self.policy.signal_id {
+            return Err(Ingest::WrongStream);
+        }
+        if let Some(previous) = self.watermark {
+            if position == previous {
+                return Err(Ingest::Duplicate);
+            }
+            if position < previous {
+                return Err(Ingest::OutOfOrder);
+            }
+            if position.generation != previous.generation {
+                self.candidate = None;
+                self.good = 0;
+            }
+        }
+        self.watermark = Some(position);
+        Ok(())
+    }
+
+    // The session checks the old generation before dispatch. No synthetic
+    // position is needed to revoke the other channels of a restarted source.
+    pub(crate) fn restart(&mut self) {
+        self.invalidate(Unavailable::InvalidValue);
+        self.watermark = None;
+    }
+
+    pub(crate) fn withdraw(
+        &mut self,
+        position: Position,
+        unit: &str,
+        now: BootStamp,
+        uncertainty_ns: Option<u64>,
+    ) -> Ingest {
+        if let Err(outcome) = self.begin(
+            self.policy.source,
+            self.policy.signal_id,
+            position,
+            now,
+            uncertainty_ns,
+        ) {
+            return outcome;
+        }
+        let reason = if unit == self.policy.unit {
+            Unavailable::InvalidValue
+        } else {
+            Unavailable::InvalidUnit
+        };
+        self.invalidate(reason);
+        Ingest::Rejected(reason)
+    }
+
     /// A matching newer position is consumed even if its value is rejected.
     /// Duplicate or older observations never restart expiry or count as recovery.
     pub fn observe(
@@ -224,29 +296,11 @@ impl Subscription {
         now: BootStamp,
         uncertainty_ns: Option<u64>,
     ) -> Ingest {
-        let clock_regressed = self
-            .last_now
-            .is_some_and(|prev| prev.epoch == now.epoch && now.ns < prev.ns);
-        self.advance(now, uncertainty_ns);
-        if clock_regressed {
-            return Ingest::Rejected(Unavailable::ClockDiscontinuity);
+        if let Err(outcome) =
+            self.begin(obs.source, obs.signal_id, obs.position, now, uncertainty_ns)
+        {
+            return outcome;
         }
-        if obs.source != self.policy.source || obs.signal_id != self.policy.signal_id {
-            return Ingest::WrongStream;
-        }
-        if let Some(previous) = self.watermark {
-            if obs.position == previous {
-                return Ingest::Duplicate;
-            }
-            if obs.position < previous {
-                return Ingest::OutOfOrder;
-            }
-            if obs.position.generation != previous.generation {
-                self.candidate = None;
-                self.good = 0;
-            }
-        }
-        self.watermark = Some(obs.position);
         if let Err(reason) = self.check_observation(obs, now, uncertainty_ns) {
             self.invalidate(reason);
             return Ingest::Rejected(reason);
