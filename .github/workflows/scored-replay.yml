@@ -13,6 +13,8 @@ on:
       - 'crates/runtime/velox-runtime/src/replay_rule.rs'
       - 'scripts/check-scored-replay.sh'
       - 'scripts/check_scored_schedule.py'
+      - 'scripts/scored_replay_evidence.py'
+      - 'scripts/tests/test_scored_evidence.py'
       - 'tests/replay/**'
       - 'tests/embedded/test_measurement_replay.py'
       - 'tests/embedded/*.jsonl'
@@ -33,4 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal
-      - run: bash scripts/check-scored-replay.sh . .
+      - name: Score the merged receiver and verify a complete evidence bundle
+        run: |
+          bash scripts/check-scored-replay.sh . . tests/embedded/restart.jsonl "$RUNNER_TEMP/scored-run"
+          python3 scripts/scored_replay_evidence.py verify "$RUNNER_TEMP/scored-run"
