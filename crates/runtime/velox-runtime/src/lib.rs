@@ -11,6 +11,10 @@ use std::{
 use velox_shm_ipc::TracedCanonicalFrame;
 use velox_wasm_host::{ModuleHealth, PooledWasmHost};
 
+#[cfg(all(target_os = "linux", target_has_atomic = "64"))]
+mod ingest;
+#[cfg(all(target_os = "linux", target_has_atomic = "64"))]
+mod provider;
 pub mod subscription;
 
 pub const MAX_CONFIG: usize = 1024 * 1024;
