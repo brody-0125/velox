@@ -175,9 +175,11 @@ class Schedule:
         event.update(session=session, sample=sample, capture=capture,
                      ingest_ns=ingest_ns, clock_basis="simulation")
         self._events.append(event)
+        return deepcopy(event)
 
     def tick(self, now_ns, *, epoch="sim-a", uncertainty_ns=0):
         self._events.append(self._event("tick", now_ns, epoch, uncertainty_ns))
+        return deepcopy(self._events[-1])
 
     def jsonl(self):
         require(self._events, "empty schedule")

@@ -69,3 +69,29 @@ with a fresh output path, then `python3 tests/embedded/smoke.py /tmp/velox-eit`.
 The task uses host stdin for synthetic GroundSpeed triggers and emits EIT1
 records on stdout. The smoke test checks real Ariel OS Sample metadata,
 including unknown availability and disabled channels. No physical GNSS is used.
+
+## Two-process fault suite
+
+Build the sender above and the [test receiver](receiver/README.md). Run
+`python3 tests/embedded/integration.py /tmp/velox-eit /tmp/receiver /tmp/new-traces`.
+The output directory must be new. Each case has an independent pair of
+processes. The host passes actual Native output through Schedule to the
+Velox receiver and waits for one decision before proceeding. In E09 it
+kills the first sender after capture, starts another process and releases
+the delayed old sample while keeping the receiver alive.
+
+| Cases | Assertions |
+| --- | --- |
+| E01–04 | Recovery, valid zero, range rejection, inclusive TTL and late delivery |
+| E05–08 | Single and burst loss, duplicate before and after expiry, reordering |
+| E09–12 | Restart fencing, unknown/future/foreign time, uncertainty and clock regression |
+| E13–16 | Withdrawal, corrected duplicate, routing, unit error, late capture and bounded age |
+| Extra | Disabled channel, queue residence and a one-nanosecond gap beyond the recovery boundary |
+
+Every case runs three times. Each run compares incremental decisions to
+finite replay and hand-written expectations, then checks repetition against
+the first run. Trace files contain real process IDs, sender records, injected
+events, decisions and end counts. Times, units under fault, losses and
+generation assignments are controlled by the harness. This suite measures
+logical behavior with virtual time. It does not measure real transport latency,
+power loss, persistent receiver recovery or multi-reader IPC.

@@ -36,3 +36,26 @@ jobs:
           bash tests/embedded/build-native.sh upstream-ariel "$RUNNER_TEMP/velox-eit"
       - name: Exercise native sensor states
         run: python3 tests/embedded/smoke.py "$RUNNER_TEMP/velox-eit"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ff299e45605dbe08153217abd6a33eb042ef3112
+          path: measurement
+          persist-credentials: false
+      - name: Build pinned Velox receiver
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          CARGO_PROFILE_TEST_DEBUG: '0'
+        run: bash tests/embedded/receiver/build.sh measurement "$RUNNER_TEMP/receiver"
+      - name: Run two-process fault scenarios
+        timeout-minutes: 5
+        run: |
+          python3 tests/embedded/integration.py "$RUNNER_TEMP/velox-eit" "$RUNNER_TEMP/receiver" "$RUNNER_TEMP/embedded-traces"
+      - name: Preserve synthetic source and decision traces
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: embedded-traces
+          path: ${{ runner.temp }}/embedded-traces
+          if-no-files-found: error
+          retention-days: 14
