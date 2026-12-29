@@ -213,10 +213,9 @@ fn run_inner(args: &[String]) -> io::Result<()> {
                 last = Instant::now();
                 lost_total = lost_total.saturating_add(lost);
                 let now = VehicleOsAdapter::read_boottime_ns().map_err(io_error)?;
-                let mut record = catalog.local_record(&frame, now, lost)?;
-                if let Some(host) = host.as_mut() {
+                let mut record = if let Some(host) = host.as_mut() {
                     let observation = observe(&catalog, host, &frame, now, lost)?;
-                    record = serde_json::to_value(&observation)?;
+                    let record = serde_json::to_value(&observation)?;
                     if observation.newly_quarantined {
                         let policy_score = DependencyHealth {
                             required: false,
@@ -230,7 +229,11 @@ fn run_inner(args: &[String]) -> io::Result<()> {
                           "rule_revision":observation.rule_revision,"fallback_observed":true,"ingest_boot_ns":frame.ingest_boot_ns}))?;
                     }
                     queue.append_record(SpoolClass::AuditLong, &record, Some(true))?;
-                } else if role == "spool" {
+                    record
+                } else {
+                    catalog.local_record(&frame, now, lost)?
+                };
+                if role == "spool" {
                     queue.append_record(SpoolClass::MediumWindow, &record, Some(true))?;
                 } else if role == "metrics" {
                     histogram.record_ns(
