@@ -349,12 +349,16 @@ mod tests {
         net::TcpListener,
     };
     use velox_metrics_ns::OtelTraceContext;
+    use velox_spool::DeliveryState;
     fn outcome() -> ExportOutcome {
         use std::sync::atomic::{AtomicU64, Ordering};
         static SEQ: AtomicU64 = AtomicU64::new(1);
         observed(SEQ.fetch_add(1, Ordering::Relaxed))
     }
     fn observed(seq: u64) -> ExportOutcome {
+        observation(seq, true)
+    }
+    fn observation(seq: u64, time_trusted: bool) -> ExportOutcome {
         let dict = b"traceId resourceSpans telemetry";
         let hash = format!("{:x}", Sha256::digest(dict));
         let mut p = OtlpExportPipeline::new(10000, 16384, 500, dict, 7, &hash, 1).unwrap();
@@ -365,7 +369,7 @@ mod tests {
             is_anti_rollback_err: false,
             shm_drop_delta: 0,
             spool_tmpfs_fallback_delta: 0,
-            time_trusted: true,
+            time_trusted,
         };
         p.process_span(
             &i,
@@ -380,34 +384,57 @@ mod tests {
         )
         .unwrap()
     }
-    fn mock(
-        status: &'static str,
-        body: &'static str,
-    ) -> (String, std::thread::JoinHandle<Vec<u8>>) {
-        mock_response(
-            status,
-            "Content-Type: application/json\r\n",
-            body.to_owned(),
-        )
+    const JSON: &str = "Content-Type: application/json\r\n";
+
+    struct MockServer(std::thread::JoinHandle<(Vec<u8>, TcpListener)>);
+
+    impl MockServer {
+        // Keep the listening socket open until the last duplicate check. Each
+        // response closes its connection, so another attempt would queue here.
+        fn only_request(self) -> Vec<u8> {
+            let (data, listener) = self.0.join().unwrap();
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+            data
+        }
+    }
+
+    fn mock(status: &'static str, body: &'static str) -> (String, MockServer) {
+        mock_response(status, JSON, move |_, _| Some(body.to_owned()))
     }
 
     fn mock_response(
         status: &'static str,
         headers: &'static str,
-        body: String,
-    ) -> (String, std::thread::JoinHandle<Vec<u8>>) {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/v1/traces", l.local_addr().unwrap());
-        let t = std::thread::spawn(move || {
-            let (mut s, _) = l.accept().unwrap();
+        reply: impl FnOnce(&str, &[u8]) -> Option<String> + Send + 'static,
+    ) -> (String, MockServer) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/v1/traces", listener.local_addr().unwrap());
+        let endpoint = url.clone();
+        let worker = std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            let mut s = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == io::ErrorKind::WouldBlock
+                            && start.elapsed() < Duration::from_secs(15) =>
+                    {
+                        std::thread::sleep(Duration::from_millis(1))
+                    }
+                    other => panic!("expected one connection: {other:?}"),
+                }
+            };
+            s.set_nonblocking(false).unwrap();
             s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut data = Vec::new();
             let mut buf = [0; 4096];
             loop {
                 let n = s.read(&mut buf).unwrap();
-                if n == 0 {
-                    break;
-                }
+                assert_ne!(n, 0, "sender closed an incomplete request");
                 data.extend_from_slice(&buf[..n]);
                 if let Some(i) = data.windows(4).position(|w| w == b"\r\n\r\n") {
                     let h = String::from_utf8_lossy(&data[..i]);
@@ -423,14 +450,18 @@ mod tests {
                         })
                         .unwrap();
                     if data.len() >= i + 4 + len {
+                        assert_eq!(data.len(), i + 4 + len);
                         break;
                     }
                 }
             }
-            write!(s,"HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
-            data
+            assert!(data.starts_with(b"POST /v1/traces "));
+            if let Some(body) = reply(&endpoint, &data) {
+                write!(s,"HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+            (data, listener)
         });
-        (url, t)
+        (url, MockServer(worker))
     }
     fn root() -> std::path::PathBuf {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -455,100 +486,149 @@ mod tests {
             s.send(outcome(), &mut q).await.unwrap(),
             SinkReceipt::AcceptedByHttpEndpoint
         );
-        let text = String::from_utf8(t.join().unwrap()).unwrap();
+        let text = String::from_utf8(t.only_request()).unwrap();
         assert!(text.contains("resourceSpans"));
         assert!(text.contains("velox-platform"));
-        assert!(!text.contains("Content-Encoding: zstd"));
+        assert!(!text.to_ascii_lowercase().contains("content-encoding: zstd"));
         let (url, t) = mock("200 OK", r#"{"partialSuccess":{"rejectedSpans":"1"}}"#);
         let s = ResilientOtlpHttpSink::new(&url, 5000, WireFormat::OtlpJson).unwrap();
-        assert!(matches!(
-            s.send(outcome(), &mut q).await,
-            Err(SinkError::Rejected(_))
-        ));
-        t.join().unwrap();
-        let p = q.segment_paths(SpoolClass::SecurityAudit).unwrap();
-        assert_eq!(p.len(), 1);
-        assert!(std::fs::read_to_string(&p[0])
-            .unwrap()
-            .contains("delivery-unknown"));
+        let (batch, compressed) = preflight::batch(31, true);
+        let expected = batch.events().to_vec();
+        let result = s
+            .send(
+                ExportOutcome::SendBatchCompressed { batch, compressed },
+                &mut q,
+            )
+            .await;
+        assert!(matches!(result, Err(SinkError::Rejected(ref code)) if code == "partial_success"));
+        t.only_request();
+        let ledger = q.delivery_ledger(SpoolClass::MediumWindow).unwrap();
+        assert_eq!(ledger.len(), 1);
+        assert_eq!(ledger[0].state, DeliveryState::Unknown);
+        assert_eq!(ledger[0].count, 2);
+        assert_saved_events(&q, SpoolClass::MediumWindow, "delivery-unknown", &expected);
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    fn assert_saved_events(
+        queue: &PersistentTelemetryQueue,
+        class: SpoolClass,
+        delivery: &str,
+        events: &[GuardedEvent],
+    ) {
+        let paths = queue.segment_paths(class).unwrap();
+        assert_eq!(paths.len(), 1);
+        let data = std::fs::read_to_string(&paths[0]).unwrap();
+        assert_eq!(data.lines().count(), events.len());
+        for (line, event) in data.lines().zip(events) {
+            let record: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(record["delivery"], delivery);
+            assert_eq!(record["key"], event.key());
+            assert_eq!(
+                record["event"],
+                serde_json::from_slice::<Value>(event.payload()).unwrap()
+            );
+        }
+    }
+
     #[tokio::test]
     async fn only_clear_http_receipts_release_checked_events() {
-        let root = root();
-        let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
         let json = "Content-Type: application/json; charset=utf-8\r\n";
+        let accepted = Ok(SinkReceipt::AcceptedByHttpEndpoint);
+        let invalid = Err("invalid_response");
         let mut cases = vec![
-            ("202 Accepted", json, "{}".to_owned(), false),
-            ("200 OK", "", "{}".to_owned(), false),
+            ("202 Accepted", json, "{}".to_owned(), Err("http_202")),
+            (
+                "503 Service Unavailable",
+                json,
+                "{}".to_owned(),
+                Err("http_503"),
+            ),
+            ("200 OK", "", "{}".to_owned(), invalid),
             (
                 "200 OK",
                 "Content-Type: text/plain\r\n",
                 "{}".to_owned(),
-                false,
+                invalid,
             ),
             (
                 "200 OK",
                 "Content-Type: application/json\r\nContent-Type: text/plain\r\n",
                 "{}".to_owned(),
-                false,
+                invalid,
             ),
-            ("200 OK", json, format!("{{}}{}", " ".repeat(65534)), true),
-            ("200 OK", json, format!("{{}}{}", " ".repeat(65535)), false),
+            (
+                "200 OK",
+                json,
+                format!("{{}}{}", " ".repeat(65534)),
+                accepted,
+            ),
+            (
+                "200 OK",
+                json,
+                format!("{{}}{}", " ".repeat(65535)),
+                Err("oversize_response"),
+            ),
         ];
-        for (body, accepted) in [
-            (r#"{"partialSuccess":false}"#, false),
+        for (body, expected) in [
+            (r#"{"partialSuccess":false}"#, invalid),
             (
                 r#"{"partialSuccess":{"rejectedSpans":0,"rejectedSpans":"0"}}"#,
-                false,
+                invalid,
             ),
             (
                 r#"{"partialSuccess":{"rejectedSpans":1},"partialSuccess":{}}"#,
-                false,
+                invalid,
             ),
             (
                 r#"{"partialSuccess":{"rejectedSpans":"0","errorMessage":"warning"}}"#,
-                true,
+                accepted,
             ),
-            (r#"{"partialSuccess":{"errorMessage":"warning"}}"#, true),
+            (r#"{"partialSuccess":{"errorMessage":"warning"}}"#, accepted),
             (
                 r#"{"partialSuccess":{"rejectedSpans":2,"errorMessage":"private-server-text"}}"#,
-                false,
+                Err("partial_success"),
             ),
         ] {
-            cases.push(("200 OK", json, body.to_owned(), accepted));
+            cases.push(("200 OK", json, body.to_owned(), expected));
         }
-        let mut uncertain = 0;
-        for (status, headers, body, accepted) in cases {
-            let (url, t) = mock_response(status, headers, body);
+        for (status, headers, body, expected) in cases {
+            let root = root();
+            let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
+            let digest = format!("{:x}", Sha256::digest(body.as_bytes()));
+            let (url, server) = mock_response(status, headers, move |_, _| Some(body));
             let sink = ResilientOtlpHttpSink::new(&url, 5000, WireFormat::OtlpJson).unwrap();
-            let result = sink.send(outcome(), &mut queue).await;
-            t.join().unwrap();
-            assert_eq!(
-                matches!(result, Ok(SinkReceipt::AcceptedByHttpEndpoint)),
-                accepted,
-                "{status} {headers} {result:?}"
-            );
-            if !accepted {
-                assert!(matches!(result, Err(SinkError::Rejected(_))));
-                assert!(!format!("{result:?}").contains("private-server-text"));
-                uncertain += 1;
-            }
-        }
-        let files = queue.segment_paths(SpoolClass::SecurityAudit).unwrap();
-        let mut records = 0;
-        for path in files {
-            let data = std::fs::read_to_string(path).unwrap();
+            let ExportOutcome::SendImmediateRaw(event) = outcome() else {
+                panic!("expected an urgent span")
+            };
+            let result = sink
+                .send(ExportOutcome::SendImmediateRaw(event.clone()), &mut queue)
+                .await;
+            server.only_request();
+            assert!(!format!("{result:?}").contains("private-server-text"));
+            let actual = match &result {
+                Ok(receipt) => Ok(*receipt),
+                Err(SinkError::Rejected(reason)) => Err(reason.as_str()),
+                other => panic!("unexpected response: {other:?}"),
+            };
+            assert_eq!(actual, expected, "{status} {headers}");
+            let class = SpoolClass::SecurityAudit;
+            let ledger = queue.delivery_ledger(class).unwrap();
+            assert_eq!(ledger.len(), 1);
+            let row = &ledger[0];
+            let data = std::fs::read_to_string(&row.path).unwrap();
             assert!(!data.contains("private-server-text"));
-            for line in data.lines() {
-                let record: Value = serde_json::from_str(line).unwrap();
-                assert_eq!(record["delivery"], "delivery-unknown");
-                assert_eq!(record["event"]["span"]["name"], "collect");
-                records += 1;
+            if expected.is_ok() {
+                assert_eq!(row.state, DeliveryState::Accepted);
+                assert_eq!(row.response_sha256.as_ref(), Some(&digest));
+                assert!(queue.segment_paths(class).unwrap().is_empty());
+            } else {
+                assert_eq!(row.state, DeliveryState::Unknown);
+                assert_eq!(row.response_sha256, None);
+                assert_saved_events(&queue, class, "delivery-unknown", &[event]);
             }
+            std::fs::remove_dir_all(root).unwrap();
         }
-        assert_eq!(records, uncertain);
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
@@ -587,7 +667,7 @@ mod tests {
             s.send(p.flush().unwrap().unwrap(), &mut q).await.unwrap(),
             SinkReceipt::AcceptedByHttpEndpoint
         );
-        let raw = String::from_utf8(t.join().unwrap()).unwrap();
+        let raw = String::from_utf8(t.only_request()).unwrap();
         let (_, body) = raw.split_once("\r\n\r\n").unwrap();
         let v: Value = serde_json::from_str(body).unwrap();
         assert_eq!(
@@ -624,6 +704,7 @@ mod tests {
         .is_err());
     }
 
+    mod journal;
     mod preflight;
     mod writer;
 }

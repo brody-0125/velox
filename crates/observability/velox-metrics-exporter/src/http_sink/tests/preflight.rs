@@ -2,7 +2,6 @@ use super::*;
 use velox_bridge::{
     CompressedBatch, EventPriority, GuardedBatch, TelemetryBatcher, ZstdDictBatchCompressor,
 };
-use velox_spool::DeliveryState;
 
 #[test]
 fn commit_profile_requires_one_canonical_receipt_bound_to_the_staged_batch() {
@@ -123,7 +122,7 @@ async fn local_mutual_tls_requires_client_identity_and_off_host_rejects_unmeasur
     std::fs::remove_dir_all(store).unwrap();
 }
 
-fn batch(tag: u8, trusted: bool) -> (GuardedBatch, CompressedBatch) {
+pub(super) fn batch(tag: u8, trusted: bool) -> (GuardedBatch, CompressedBatch) {
     let mut staging = TelemetryBatcher::new(4096, 100).unwrap();
     for time_trusted in [true, trusted] {
         let data = json!({
@@ -157,19 +156,12 @@ async fn receipt_binds_wire_and_suppresses_duplicates_across_restart() {
     let (url, t) = mock("200 OK", "{}");
     let sink = ResilientOtlpHttpSink::new(&url, 5000, WireFormat::OtlpJson).unwrap();
     sink.send(observed(45), &mut queue).await.unwrap();
-    let request = String::from_utf8(t.join().unwrap()).unwrap();
-    let (headers, body) = request.split_once("\r\n\r\n").unwrap();
     drop(queue);
     let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
     let ledger = queue.delivery_ledger(SpoolClass::SecurityAudit).unwrap();
     assert_eq!(ledger.len(), 1);
     let r = &ledger[0];
     assert_eq!(r.state, DeliveryState::Accepted);
-    assert!(headers
-        .to_ascii_lowercase()
-        .contains(&format!("idempotency-key: {}", r.id)));
-    assert_eq!(r.endpoint_sha256, format!("{:x}", Sha256::digest(&url)));
-    assert_eq!(r.wire_sha256, format!("{:x}", Sha256::digest(body)));
     assert!(!std::fs::read_to_string(&r.path)
         .unwrap()
         .contains("collect"));
@@ -180,6 +172,17 @@ async fn receipt_binds_wire_and_suppresses_duplicates_across_restart() {
     assert!(
         matches!(sink.send(observed(45),&mut queue).await,Err(SinkError::Rejected(ref s)) if s=="duplicate_delivery")
     );
+    assert_eq!(
+        queue.delivery_ledger(SpoolClass::SecurityAudit).unwrap(),
+        ledger
+    );
+    let request = String::from_utf8(t.only_request()).unwrap();
+    let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+    assert!(headers
+        .to_ascii_lowercase()
+        .contains(&format!("idempotency-key: {}", r.id)));
+    assert_eq!(r.endpoint_sha256, format!("{:x}", Sha256::digest(&url)));
+    assert_eq!(r.wire_sha256, format!("{:x}", Sha256::digest(body)));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -287,6 +290,96 @@ async fn killed_sender(dedicated: bool) {
 }
 
 #[tokio::test]
+async fn missing_or_non_object_span_preserves_the_original_before_connecting() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1/traces", listener.local_addr().unwrap());
+    let (plain, _) = batch(1, true);
+    for wire in [WireFormat::OtlpJson, WireFormat::VeloxZstdGateway] {
+        let sink = ResilientOtlpHttpSink::new(&url, 500, wire).unwrap();
+        let dir = root();
+        let mut queue = PersistentTelemetryQueue::new(dir.join("p"), dir.join("f"));
+        let mut expected = Vec::new();
+        for span in [None, Some(Value::Null), Some(json!(7)), Some(json!([]))] {
+            let mut data: Value = serde_json::from_slice(plain.events()[0].payload()).unwrap();
+            if let Some(value) = span {
+                data["span"] = value;
+            } else {
+                data.as_object_mut().unwrap().remove("span");
+            }
+            let event = GuardedEvent::new(
+                "telemetry/speed",
+                &velox_bridge::encode_envelope(&data).unwrap(),
+                EventPriority::CriticalAudit,
+            )
+            .unwrap();
+            let result = sink
+                .send(ExportOutcome::SendImmediateRaw(event.clone()), &mut queue)
+                .await;
+            assert!(matches!(result, Err(SinkError::Rejected(code)) if code == "invalid_span"));
+            expected.push(event);
+        }
+        let class = SpoolClass::SecurityAudit;
+        assert!(queue.delivery_ledger(class).unwrap().is_empty());
+        assert_saved_events(&queue, class, "not-sent", &expected);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+}
+
+#[tokio::test]
+async fn clock_preflight_distinguishes_local_audit_from_unverified_host() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1/traces", listener.local_addr().unwrap());
+    let sink = ResilientOtlpHttpSink::new(&url, 500, WireFormat::OtlpJson).unwrap();
+    let dir = root();
+    let class = SpoolClass::SecurityAudit;
+    let mut local = PersistentTelemetryQueue::new(dir.join("p"), dir.join("f"));
+    let ExportOutcome::LocalOnly(event) = observation(91, false) else {
+        panic!("untrusted time must stay local");
+    };
+    assert_eq!(event.key(), velox_bridge::LOCAL_TIME_SUBJECT);
+    assert_eq!(
+        span_from_event(&event).unwrap(),
+        json!({
+            "name": "collect", "signal": "speed", "boot_time_ns": 5, "reason": "SPAN_ERROR"
+        })
+    );
+    let result = sink
+        .send(ExportOutcome::LocalOnly(event.clone()), &mut local)
+        .await;
+    assert_eq!(result.unwrap(), SinkReceipt::LocallyPersisted);
+    assert_saved_events(&local, class, "local-only", &[event]);
+    assert!(local.delivery_ledger(class).unwrap().is_empty());
+
+    // Request a clock check on loopback, without depending on a live clock service.
+    let mut host = PersistentTelemetryQueue::new(dir.join("host"), dir.join("fallback"));
+    let ExportOutcome::SendImmediateRaw(event) = observed(92) else {
+        panic!("expected an urgent span");
+    };
+    let result = sink
+        .send_checked(
+            ExportOutcome::SendImmediateRaw(event.clone()),
+            Store::Inline(&mut host),
+            None,
+            true,
+        )
+        .await;
+    assert!(matches!(result, Err(SinkError::Rejected(code)) if code == "unverified_host_time"));
+    assert_saved_events(&host, class, "not-sent", &[event]);
+    assert!(host.delivery_ledger(class).unwrap().is_empty());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn rejects_relabelled_local_data_and_mismatched_gateway_bytes_before_connecting() {
     let root = root();
     let mut queue = PersistentTelemetryQueue::new(root.join("p"), root.join("f"));
@@ -297,20 +390,8 @@ async fn rejects_relabelled_local_data_and_mismatched_gateway_bytes_before_conne
     let (mixed, untrusted) = batch(2, false);
     let (_, unrelated) = batch(3, true);
     let local = mixed.events()[1].clone();
-    let mut no_span: Value = serde_json::from_slice(plain.events()[0].payload()).unwrap();
-    no_span.as_object_mut().unwrap().remove("span");
-    let non_otlp = GuardedEvent::new(
-        "telemetry/speed",
-        &velox_bridge::encode_envelope(&no_span).unwrap(),
-        EventPriority::CriticalAudit,
-    )
-    .unwrap();
     for wire in [WireFormat::OtlpJson, WireFormat::VeloxZstdGateway] {
         let sink = ResilientOtlpHttpSink::new(&url, 500, wire).unwrap();
-        let invalid = ExportOutcome::SendImmediateRaw(non_otlp.clone());
-        assert!(
-            matches!(sink.send(invalid, &mut queue).await, Err(SinkError::Rejected(ref s)) if s == "invalid_span")
-        );
         assert_eq!(
             sink.send(ExportOutcome::LocalOnly(local.clone()), &mut queue)
                 .await
@@ -329,6 +410,20 @@ async fn rejects_relabelled_local_data_and_mismatched_gateway_bytes_before_conne
             );
         }
     }
+    let audit = SpoolClass::SecurityAudit;
+    let class = SpoolClass::MediumWindow;
+    assert!(queue.delivery_ledger(audit).unwrap().is_empty());
+    assert!(queue.delivery_ledger(class).unwrap().is_empty());
+    let local_events = vec![local; 4];
+    assert_saved_events(&queue, audit, "local-only", &local_events);
+    assert_saved_events(
+        &queue,
+        class,
+        "local-only",
+        &[mixed.events(), mixed.events()].concat(),
+    );
+
+    let mut queue = PersistentTelemetryQueue::new(root.join("mismatch"), root.join("fallback"));
     let sink = ResilientOtlpHttpSink::new(&url, 500, WireFormat::VeloxZstdGateway).unwrap();
     for compressed in [unrelated, untrusted] {
         let item = ExportOutcome::SendBatchCompressed {
@@ -343,12 +438,13 @@ async fn rejects_relabelled_local_data_and_mismatched_gateway_bytes_before_conne
         listener.accept().unwrap_err().kind(),
         io::ErrorKind::WouldBlock
     );
-    let paths = queue.segment_paths(SpoolClass::MediumWindow).unwrap();
-    let saved = std::fs::read_to_string(&paths[0]).unwrap();
-    assert_eq!(saved.matches("local-only").count(), 4);
-    assert_eq!(saved.matches("not-sent").count(), 4);
-    assert!(!saved.contains("delivery-unknown"));
-    assert!(!saved.contains(r#""tag":3"#));
+    assert!(queue.delivery_ledger(class).unwrap().is_empty());
+    assert_saved_events(
+        &queue,
+        class,
+        "not-sent",
+        &[plain.events(), plain.events()].concat(),
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -426,19 +522,17 @@ async fn unavailable_primary_defers_one_batch_without_a_network_attempt() {
     assert!(queue.fallback_active);
     std::fs::remove_file(root.join("p")).unwrap();
     assert_eq!(queue.try_recover_from_tmpfs().unwrap(), 2);
-    let paths = queue.segment_paths(SpoolClass::MediumWindow).unwrap();
-    assert_eq!(paths.len(), 1);
-    assert_eq!(
-        std::fs::read_to_string(&paths[0])
-            .unwrap()
-            .matches("not-sent")
-            .count(),
-        2
-    );
+    let class = SpoolClass::MediumWindow;
+    assert!(queue.delivery_ledger(class).unwrap().is_empty());
+    assert_saved_events(&queue, class, "not-sent", batch.events());
+    let path = queue.segment_paths(class).unwrap().pop().unwrap();
+    let saved = std::fs::read(&path).unwrap();
     assert!(
         matches!(sink.send(ExportOutcome::SendBatchCompressed{batch,compressed},&mut queue).await,
         Err(SinkError::Rejected(ref reason)) if reason=="duplicate_delivery")
     );
+    assert_eq!(std::fs::read(path).unwrap(), saved);
+    assert!(queue.delivery_ledger(class).unwrap().is_empty());
     assert_eq!(
         listener.accept().unwrap_err().kind(),
         io::ErrorKind::WouldBlock
@@ -459,11 +553,18 @@ async fn gateway_sends_matching_bytes_and_preserves_all_records_on_uncertain_del
             compressed: compressed.clone(),
         };
         let result = sink.send(item, &mut queue).await;
-        assert_eq!(
-            matches!(result, Ok(SinkReceipt::AcceptedByHttpEndpoint)),
-            ok
-        );
-        let request = t.join().unwrap();
+        if ok {
+            assert_eq!(result.unwrap(), SinkReceipt::AcceptedByHttpEndpoint);
+        } else {
+            assert!(matches!(result, Err(SinkError::Rejected(code)) if code == "http_503"));
+            assert_saved_events(
+                &queue,
+                SpoolClass::MediumWindow,
+                "delivery-unknown",
+                batch.events(),
+            );
+        }
+        let request = t.only_request();
         let cut = request.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
         let headers = std::str::from_utf8(&request[..cut])
             .unwrap()
