@@ -59,3 +59,13 @@ contract leaves default replay, the 64-byte frame and IPC unchanged.
   the error deviation is 0.3 m/s. Position 4 withdraws the value. Only
   position 7 completes the next three-reading recovery. No score or number
   should be exposed at positions 4–6.
+
+## Native sender
+
+On Linux x86-64 with Rust 1.100.1, laze 0.1.39 and Ninja, check out
+ariel-os/ariel-os at 00b3173a5c2bdb04f1f416473c759adb948e1cf5.
+Run `bash tests/embedded/build-native.sh /path/to/ariel-os /tmp/velox-eit`
+with a fresh output path, then `python3 tests/embedded/smoke.py /tmp/velox-eit`.
+The task uses host stdin for synthetic GroundSpeed triggers and emits EIT1
+records on stdout. The smoke test checks real Ariel OS Sample metadata,
+including unknown availability and disabled channels. No physical GNSS is used.
