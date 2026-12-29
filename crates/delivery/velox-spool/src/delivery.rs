@@ -165,26 +165,31 @@ impl PersistentTelemetryQueue {
                 Err(e) => return Err(e),
             }
         }
-        let mut total = bytes.len() as u64;
-        let mut slots = 0;
-        let name = prefix(class);
-        for entry in fs::read_dir(&dir)? {
-            let entry = entry?;
-            if entry.file_name().to_string_lossy().starts_with(&name) {
-                let metadata = checked_file(&entry.path())?;
-                slots += 1;
-                total = total.checked_add(metadata.len()).ok_or_else(no_space)?;
-            }
-        }
+        let usage = write_budget::scan_usage(
+            &dir,
+            class,
+            write_budget::Scan::Stage {
+                with_budget: self.budget.is_some(),
+            },
+        )?;
+        let total = usage
+            .journal
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(no_space)?;
         let capacity = self
             .policy
             .max_file_bytes
             .saturating_mul(self.policy.max_rotated_files.saturating_add(1) as u64);
-        if slots >= MAX_ENTRIES || total > capacity {
+        if usage.slots >= MAX_ENTRIES || total > capacity {
             return Err(no_space());
         }
-        let path = dir.join(format!("{name}{}", binding.delivery_id));
-        if let Err(failure) = self.put(class, &dir, &path, &bytes, true) {
+        if let Some(budget) = &mut self.budget {
+            budget
+                .admit_counted(class, bytes.len() as u64, usage.resident)
+                .map_err(|failure| failure.error)?;
+        }
+        let path = dir.join(format!("{}{}", prefix(class), binding.delivery_id));
+        if let Err(failure) = self.replace_admitted(class, &dir, &path, &bytes, true) {
             if failure.committed || failure.disallow_fallback {
                 return Err(failure.error);
             }

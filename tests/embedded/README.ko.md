@@ -2,7 +2,7 @@
 
 [English](README.md) / 한국어
 
-[실행기](../../scripts/embedded_contract.py)는 Signal Provider, Measurement Quality와 임베디드 테스트에서 공유할 출처와 전달 순서를 고정한다. 공급자는 채널과 단위를 변환하고 런타임은 순서·신선도·복구를 판정한다. 두 파일은 합성 입력이다. 보드와 Ariel OS 프로세스 실행은 후속 검증 대상이다.
+[실행기](../../scripts/embedded_contract.py)는 Signal Provider, Measurement Quality와 임베디드 테스트에서 공유할 출처와 전달 순서를 고정한다. 공급자는 채널과 단위를 변환하고 런타임은 순서·신선도·복구를 판정한다. 두 파일은 합성 입력이다. Ariel OS Native 프로세스 검증은 아래에서 별도로 실행한다. 실제 보드는 사용하지 않는다.
 
 ## 실행
 

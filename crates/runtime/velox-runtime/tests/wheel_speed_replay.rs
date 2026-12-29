@@ -149,3 +149,86 @@ fn replay_age_and_range_limits_are_inclusive() {
         assert!(stale["value"].is_null());
     }
 }
+
+#[test]
+fn both_publishers_reject_bad_inputs_before_creating_outputs() {
+    let valid = REPLAY.lines().next().unwrap();
+    let cases = [
+        ("", "5"),
+        (valid, "0"),
+        ("{", "5"),
+        (r#"{"signal_id":999,"value":0,"quality":0}"#, "5"),
+        (r#"{"signal_id":105,"value":0,"quality":3}"#, "5"),
+        (r#"{"signal_id":105,"value":null,"quality":0}"#, "5"),
+        (r#"{"signal_id":105,"value":0,"quality":0,"source":7}"#, "5"),
+    ];
+    for (row, nonce) in cases {
+        let rig = Rig::new();
+        let replay = rig.dir.join("input.jsonl");
+        let model = rig.dir.join("model.yaml");
+        let output = rig.dir.join("sealed");
+        fs::create_dir(&output).unwrap();
+        fs::write(&model, MODEL).unwrap();
+        let input = if row.is_empty() {
+            String::new()
+        } else {
+            format!("{valid}\n{row}\n")
+        };
+        fs::write(&replay, input).unwrap();
+        let named = Command::new(env!("CARGO_BIN_EXE_rt_collector"))
+            .args([rig.ring.as_str(), "16"])
+            .arg(&model)
+            .arg(&replay)
+            .arg(nonce)
+            .output()
+            .unwrap();
+        assert!(!named.status.success(), "{row}");
+        assert!(named.stdout.is_empty());
+        assert!(PosixSpmrMapping::open_producer(&rig.ring).is_err());
+
+        let sealed = Command::new(env!("CARGO_BIN_EXE_velox_runtime"))
+            .arg("sealed")
+            .arg(&model)
+            .arg("unused-overlay")
+            .arg(&replay)
+            .arg(nonce)
+            .arg(&output)
+            .args(["wasm", "unused-rule"])
+            .output()
+            .unwrap();
+        assert!(!sealed.status.success(), "{row}");
+        assert_eq!(fs::read_dir(output).unwrap().count(), 0, "{row}");
+    }
+}
+
+#[test]
+fn replay_byte_limit_includes_the_last_byte() {
+    use velox_runtime::{read_limited, MAX_REPLAY};
+
+    let rig = Rig::new();
+    let path = rig.dir.join("limit.jsonl");
+    let file = fs::File::create(&path).unwrap();
+    file.set_len(MAX_REPLAY as u64).unwrap();
+    assert_eq!(read_limited(&path, MAX_REPLAY).unwrap().len(), MAX_REPLAY);
+    file.set_len(MAX_REPLAY as u64 + 1).unwrap();
+    let error = read_limited(&path, MAX_REPLAY).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn explicit_staleness_and_invalidity_survive_ingestion() {
+    let c = Catalog::from_yaml(MODEL).unwrap();
+    for (value, code, expected) in [
+        (8.0, 1, "STALE"),
+        (0.0, 2, "INVALID"),
+        (101.0, 1, "INVALID"),
+    ] {
+        let (value, code) = c.normalize(105, value, code).unwrap();
+        let frame = TracedCanonicalFrame::new_root(1, 1, 0, 105, value, code, false).unwrap();
+        for now in [0, 100_000_001] {
+            let output = c.local_record(&frame, now, 0).unwrap();
+            assert_eq!(output["signal_quality"], expected);
+            assert!(output["value"].is_null());
+        }
+    }
+}
