@@ -1,5 +1,5 @@
 //! A fixture manifest admits immutable session identities before fault injection.
-use super::key;
+use super::wire::key;
 use crate::io_error;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io};
@@ -37,17 +37,22 @@ impl Sessions {
                 || s.authority != "fixture"
                 || s.source_id == 0
                 || s.generation == 0
-                || last.insert(s.source_id, s.generation).is_some_and(|prev| prev >= s.generation)
+                || last
+                    .insert(s.source_id, s.generation)
+                    .is_some_and(|prev| prev >= s.generation)
                 || admitted.insert(s.session_id.clone(), s).is_some()
             {
                 return Err(io_error("invalid or repeated fixture session"));
             }
         }
-        Ok(Self { admitted, active: BTreeMap::new() })
+        Ok(Self {
+            admitted,
+            active: BTreeMap::new(),
+        })
     }
 
-    pub fn sources(&self) -> impl Iterator<Item = u64> + '_ {
-        self.admitted.values().map(|s| s.source_id)
+    pub fn entries(&self) -> impl Iterator<Item = &Session> + '_ {
+        self.admitted.values()
     }
 
     pub fn route(&mut self, s: &Session) -> io::Result<Transition> {
@@ -78,10 +83,17 @@ mod tests {
             generation: 1,
             authority: "fixture".into(),
         };
-        let b = Session { session_id: "B".into(), generation: 2, ..a.clone() };
+        let b = Session {
+            session_id: "B".into(),
+            generation: 2,
+            ..a.clone()
+        };
         let mut sessions = Sessions::new(vec![a.clone(), b.clone()]).unwrap();
         assert_eq!(sessions.route(&a).unwrap(), Transition::Current);
-        let forged = Session { generation: 9, ..a.clone() };
+        let forged = Session {
+            generation: 9,
+            ..a.clone()
+        };
         assert!(sessions.route(&forged).is_err());
         assert_eq!(sessions.route(&b).unwrap(), Transition::Restart);
         assert_eq!(sessions.route(&a).unwrap(), Transition::Old);

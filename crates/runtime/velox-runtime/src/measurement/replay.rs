@@ -1,11 +1,14 @@
 //! Test-only wire vocabulary and deterministic virtual clock.
 use super::{
     session::{Session, Sessions, Transition},
-    stream::{Input, Stream},
-    SourceSample,
+    stream::Stream,
+    wire::SourceSample,
+    Binding, BoundSource, Fault, Measurement, Sample,
 };
 use crate::{
-    io_error, provider, subscription::{Position, SubscriptionPolicy}, Catalog, MAX_REPLAY,
+    io_error,
+    subscription::{Position, SubscriptionPolicy},
+    Catalog, MAX_REPLAY,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
@@ -25,8 +28,14 @@ struct Manifest {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Capture {
-    Measured { epoch: String, ns: u64, uncertainty_ns: u64 },
-    Bounded { max_delay_ns: u64 },
+    Measured {
+        epoch: String,
+        ns: u64,
+        uncertainty_ns: u64,
+    },
+    Bounded {
+        max_delay_ns: u64,
+    },
     Unknown {},
 }
 
@@ -75,32 +84,44 @@ fn stamp(epoch: &str, ns: u64) -> io::Result<BootStamp> {
         holdover_drift_ppb: 0,
         history_capacity: 0,
     };
-    Ok(ClockTracker::new([domain; 16], policy).map_err(io_error)?.stamp(ns))
+    Ok(ClockTracker::new([domain; 16], policy)
+        .map_err(io_error)?
+        .stamp(ns))
 }
 
 struct Receiver {
     sessions: Sessions,
     channels: BTreeMap<(u64, &'static str), Stream>,
     previous: u64,
-    scale: i8,
+    bindings: BTreeMap<String, BoundSource>,
 }
 
 impl Receiver {
-    fn new(catalog: &Catalog, m: Manifest) -> io::Result<Self> {
+    fn new(yaml: &str, m: Manifest) -> io::Result<Self> {
         if m.contract != "measurement-replay/1"
             || m.registry_version != "1.1"
-            || catalog.registry_version != m.registry_version
+
         {
             return Err(io_error("unsupported replay or registry"));
         }
         let sessions = Sessions::new(m.sessions)?;
         let mut channels = BTreeMap::new();
-        let scale = match m.profile.as_str() {
-            "wheel-reference" => -3,
-            "native-gnss-fixture" => -6,
-            _ => return Err(io_error("unknown binding profile")),
-        };
-        for source in sessions.sources() {
+        let catalog = Catalog::from_yaml(yaml)?;
+        let mut bindings = BTreeMap::new();
+        let wheels = [
+            ("front_left", 105),
+            ("front_right", 106),
+            ("rear_left", 107),
+            ("rear_right", 108),
+        ]
+        .map(|(channel, signal_id)| Binding {
+            channel,
+            signal_id,
+            unit: "m/s",
+            scale: -3,
+        });
+        for entry in sessions.entries() {
+            let source = entry.source_id;
             let mut add = |channel, signal_id, min, max, ttl_ns| -> io::Result<()> {
                 let policy = SubscriptionPolicy {
                     source,
@@ -116,25 +137,58 @@ impl Receiver {
                 Ok(())
             };
             if m.profile == "wheel-reference" {
-                for (channel, id, _) in provider::WHEELS {
-                    provider::wheel(catalog, channel, id)?;
-                    let s = &catalog.signals[&id];
-                    add(channel, id, s.min, s.max, s.ttl_ns)?;
+                let binding = BoundSource::new(
+                    yaml,
+                    &m.registry_version,
+                    "eit-source/1",
+                    source,
+                    entry.generation,
+                    &wheels,
+                )
+                .map_err(io_error)?;
+                bindings.insert(entry.session_id.clone(), binding);
+                for wheel in wheels {
+                    let s = &catalog.signals[&wheel.signal_id];
+                    add(wheel.channel, wheel.signal_id, s.min, s.max, s.ttl_ns)?;
                 }
-            } else {
+            } else if m.profile == "native-gnss-fixture" {
                 // Local subscription only. Zero is never a canonical registry ID.
                 add("GroundSpeed", 0, 0.0, 100.0, 100_000_000)?;
+            } else {
+                return Err(io_error("unknown binding profile"));
             }
         }
-        Ok(Self { sessions, channels, previous: 0, scale })
+        Ok(Self {
+            sessions,
+            channels,
+            previous: 0,
+            bindings,
+        })
     }
 
     fn step(&mut self, event: Event) -> io::Result<Value> {
         let (contract, index, epoch, ns, uncertainty) = match &event {
-            Event::Tick { contract, event_index, gateway_epoch, now_ns, now_uncertainty_ns }
-            | Event::Deliver { contract, event_index, gateway_epoch, now_ns, now_uncertainty_ns, .. } => {
-                (contract, *event_index, gateway_epoch, *now_ns, *now_uncertainty_ns)
+            Event::Tick {
+                contract,
+                event_index,
+                gateway_epoch,
+                now_ns,
+                now_uncertainty_ns,
             }
+            | Event::Deliver {
+                contract,
+                event_index,
+                gateway_epoch,
+                now_ns,
+                now_uncertainty_ns,
+                ..
+            } => (
+                contract,
+                *event_index,
+                gateway_epoch,
+                *now_ns,
+                *now_uncertainty_ns,
+            ),
         };
         if contract != "eit-event/1" || index <= self.previous {
             return Err(io_error("invalid event version or order"));
@@ -145,31 +199,67 @@ impl Receiver {
             "event_index":index, "now_ns":ns, "gateway_epoch":epoch,
             "input":null, "time_trusted":false, "views":{}
         });
-        if let Event::Deliver { clock_basis, ingest_ns, capture, session, sample, .. } = event {
+        if let Event::Deliver {
+            clock_basis,
+            ingest_ns,
+            capture,
+            session,
+            sample,
+            ..
+        } = event
+        {
             if clock_basis != "simulation" {
                 return Err(io_error("expected simulation clock"));
             }
             let source = session.source_id;
-            let channel = self.channels.keys()
+            let channel = self
+                .channels
+                .keys()
                 .find(|(id, name)| *id == source && *name == sample.channel)
-                .copied().ok_or(io_error("unbound source or channel"))?;
-            let position = Position { generation: session.generation, sequence: sample.sequence };
+                .copied()
+                .ok_or(io_error("unbound source or channel"))?;
+            let position = Position {
+                generation: session.generation,
+                sequence: sample.sequence,
+            };
             let capture = match capture {
-                Capture::Measured { epoch, ns, uncertainty_ns } => CaptureTime::Measured {
+                Capture::Measured {
+                    epoch,
+                    ns,
+                    uncertainty_ns,
+                } => CaptureTime::Measured {
                     at: stamp(&epoch, ns)?,
                     uncertainty_ns,
                 },
-                Capture::Bounded { max_delay_ns } => CaptureTime::BoundedGatewayDelay { max_delay_ns },
+                Capture::Bounded { max_delay_ns } => {
+                    CaptureTime::BoundedGatewayDelay { max_delay_ns }
+                }
                 Capture::Unknown {} => CaptureTime::Unknown,
             };
-            let input = Input {
-                position,
-                unit: &sample.unit,
-                sample: sample.normalize(self.scale)?,
-                time: FrameTime {
-                    capture,
-                    ingest: BootStamp { epoch: now.epoch, ns: ingest_ns },
-                },
+            let ingest = BootStamp { epoch: now.epoch, ns: ingest_ns };
+            let raw = sample.raw()?;
+            let input = if let Some(binding) = self.bindings.get(&session.session_id) {
+                let captured = binding.capture(
+                    &sample.channel, sample.sequence, &sample.unit, raw, capture,
+                ).map_err(io_error)?;
+                binding.receive(captured, ingest).map_err(io_error)?
+            } else {
+                if !self.bindings.is_empty() || sample.channel != "GroundSpeed" {
+                    return Err(io_error("unbound session"));
+                }
+                Measurement {
+                    source_id: source,
+                    channel: "GroundSpeed",
+                    signal_id: 0,
+                    unit: "m/s",
+                    position,
+                    time: FrameTime { capture, ingest },
+                    sample: if sample.unit == "m/s" {
+                        super::convert(raw, -6)
+                    } else {
+                        Sample::Invalid(Fault::Unit)
+                    },
+                }
             };
             result["session"] = json!(session);
             result["channel"] = json!(sample.channel);
@@ -186,7 +276,10 @@ impl Receiver {
             result["input"] = if transition == Transition::Old {
                 json!({"status":"ignored","reason":"old_generation"})
             } else {
-                self.channels.get_mut(&channel).unwrap().accept(input, now, uncertainty)
+                self.channels
+                    .get_mut(&channel)
+                    .unwrap()
+                    .accept(input, now, uncertainty)
             };
         }
         for ((source, channel), stream) in &mut self.channels {
@@ -198,7 +291,7 @@ impl Receiver {
 
 /// Evaluate one bounded, finite P0 schedule in isolation. No partial results
 /// escape on parse or validation failure. Only the caller writes the output.
-pub fn measurement_replay(catalog: &Catalog, bytes: &[u8]) -> io::Result<Vec<u8>> {
+pub fn measurement_replay(yaml: &str, bytes: &[u8]) -> io::Result<Vec<u8>> {
     if bytes.len() > MAX_REPLAY {
         return Err(io_error("measurement input too large"));
     }
@@ -207,7 +300,7 @@ pub fn measurement_replay(catalog: &Catalog, bytes: &[u8]) -> io::Result<Vec<u8>
     if header.len() > 16384 {
         return Err(io_error("manifest too large"));
     }
-    let mut receiver = Receiver::new(catalog, serde_json::from_slice(header)?)?;
+    let mut receiver = Receiver::new(yaml, serde_json::from_slice(header)?)?;
     let mut output = Vec::new();
     for (i, line) in lines.enumerate() {
         if i >= 16384 || line.len() > 4096 {

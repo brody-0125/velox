@@ -296,13 +296,9 @@ impl Subscription {
         now: BootStamp,
         uncertainty_ns: Option<u64>,
     ) -> Ingest {
-        if let Err(outcome) = self.begin(
-            obs.source,
-            obs.signal_id,
-            obs.position,
-            now,
-            uncertainty_ns,
-        ) {
+        if let Err(outcome) =
+            self.begin(obs.source, obs.signal_id, obs.position, now, uncertainty_ns)
+        {
             return outcome;
         }
         if let Err(reason) = self.check_observation(obs, now, uncertainty_ns) {

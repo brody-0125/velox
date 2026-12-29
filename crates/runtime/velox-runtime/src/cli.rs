@@ -42,7 +42,7 @@ fn replay_frames(
     let catalog = Catalog::load(Path::new(yaml))?;
     let bytes = read_limited(Path::new(path), MAX_REPLAY)?;
     let nonce = nonce.parse::<u64>().map_err(io_error)?;
-    crate::provider::prepare(&catalog, crate::provider::jsonl(&bytes), nonce, limit, || {
+    ingest::prepare_v1(&catalog, provider::jsonl(&bytes), nonce, limit, || {
         VehicleOsAdapter::read_boottime_ns().map_err(io_error)
     })
 }
