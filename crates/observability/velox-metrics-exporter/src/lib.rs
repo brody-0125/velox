@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-pub mod adaptive_sampler;
 pub mod export_pipeline;
 pub mod http_sink;
 pub mod otlp_json;
@@ -7,6 +6,7 @@ pub use adaptive_sampler::{AdaptiveEdgeSampler, SampleDecision, SpanSampleInput}
 pub use export_pipeline::{ExportOutcome, OtlpExportPipeline, PipelineError, SpanObservation};
 pub use http_sink::{ResilientOtlpHttpSink, SinkError, SinkReceipt, WireFormat};
 use serde_json::json;
+pub use velox_metrics_ns::sampling as adaptive_sampler;
 use velox_metrics_ns::{LatencyHistogramNs, TraceConsumer};
 use velox_spool::{PersistentTelemetryQueue, SpoolClass};
 pub const RING_CAPACITY: usize = 4096;

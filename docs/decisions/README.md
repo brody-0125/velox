@@ -10,6 +10,7 @@ An architecture decision record (ADR) explains a choice that future maintainers 
 | --- | --- | --- | --- |
 | [0001](0001-workspace-groups.md) | Group packages by responsibility and preserve Cargo identities | Accepted, recorded retrospectively | [PR #72](https://github.com/brody-0125/velox/pull/72) |
 | [0002](0002-measurement.md) | Preserve measurement evidence through finite replay | Accepted for P0 | [Contract](../measurement-replay.md) |
+| [0003](0003-sampling.md) | Share sampling in metrics-ns | Proposed | [Compatibility test](../../crates/observability/velox-metrics-exporter/tests/sampling.rs) |
 
 ## When to write one
 
@@ -20,7 +21,7 @@ An architecture decision record (ADR) explains a choice that future maintainers 
 | Change a freshness rule, loss policy, receipt interpretation, resource limit contract or persisted format | Identify the affected invariant IDs and document migration and failure behavior in an ADR. |
 | Compare two implementations with no decision yet | Keep measurements in validation or engineering notes. Link them when a choice is made. |
 
-For a sampling proposal, cite OBS-02 and OBS-04 and use the comparison steps in the design baseline. The sampler still belongs to the exporter.
+The sampling proposal traces OBS-02 and OBS-04 to the comparison steps in the design baseline.
 
 ## Lifecycle
 

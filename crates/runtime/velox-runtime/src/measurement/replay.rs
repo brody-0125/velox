@@ -145,8 +145,8 @@ impl Receiver {
                 .map_err(io_error)?;
                 bindings.insert(entry.session_id.clone(), binding);
                 for wheel in wheels {
-                    let s = &catalog.signals[&wheel.signal_id];
-                    add(wheel.channel, wheel.signal_id, s.min, s.max, s.ttl_ns)?;
+                    let (min, max, ttl) = catalog.measurement_limits(wheel.signal_id)?;
+                    add(wheel.channel, wheel.signal_id, min, max, ttl)?;
                 }
             } else if m.profile == "native-gnss-fixture" {
                 // Local subscription only. Zero is never a canonical registry ID.
