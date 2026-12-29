@@ -10,7 +10,7 @@ Start with the behavior you want to change. The [architecture guide](architectur
 | Investigate an expired reading | [Runtime](#velox-runtime) | [Clock evidence](#velox-os-adapters) and [subscription freshness](subscription-freshness.md) |
 | Diagnose a missing frame | [Shared memory](#velox-shm-ipc) | [Reader lifecycle](observer-lifecycle.md) and [metrics](#velox-metrics-ns) |
 | Change rule execution limits | [Wasm host](#velox-wasm-host) | [Sentinel integration](#velox-runtime) |
-| Change what gets sampled | [Metrics exporter](#velox-metrics-exporter) | [Local replay](#velox-runtime) also uses the sampler |
+| Change what gets sampled | [Sampling](#velox-metrics-ns) | [Local replay](#velox-runtime) also uses the sampler |
 | Change what may leave the device | [Egress guard](#velox-egress-guard) | [Event contracts](#velox-contracts) and [bridge](#velox-bridge) |
 | Investigate a failed upload | [HTTP sink](#velox-metrics-exporter) | [Persistent outbox](#velox-spool) and [receipt policy](guarded-egress.md) |
 | Change a local transport | [Bridge](#velox-bridge) | [Native Zenoh-pico](#velox-zenoh-sys) has a separate build |
@@ -46,7 +46,7 @@ Introduce a separate package when consumers need a distinct dependency set, feat
 
 ### velox-canonical-validate
 
-[`lib.rs`](../crates/signals/velox-canonical-validate/src/lib.rs) validates signal definitions and generates deterministic artifacts. [`yaml.rs`](../crates/signals/velox-canonical-validate/src/yaml.rs) bounds YAML input and handles parsing. [`bin/canonical_validate.rs`](../crates/signals/velox-canonical-validate/src/bin/canonical_validate.rs) exposes the validator as a command.
+[`lib.rs`](../crates/signals/velox-canonical-validate/src/lib.rs) validates signal definitions and generates deterministic artifacts. [`quality.rs`](../crates/signals/velox-canonical-validate/src/quality.rs) extracts numeric limits and evaluates ingestion quality for runtime and VSS. [`yaml.rs`](../crates/signals/velox-canonical-validate/src/yaml.rs) bounds YAML input and handles parsing. [`bin/canonical_validate.rs`](../crates/signals/velox-canonical-validate/src/bin/canonical_validate.rs) exposes the validator as a command.
 
 Start with [signals.yaml](../canonical_model/signals.yaml) for ranges and units. Keep VSS names and conversions in the [mapping file](../adapters/vss/canonical_to_vss.yaml). Use [`examples/normalize_fixture_yaml.rs`](../crates/signals/velox-canonical-validate/examples/normalize_fixture_yaml.rs) to inspect parsed fixture data.
 
@@ -64,7 +64,9 @@ Start with [signals.yaml](../canonical_model/signals.yaml) for ranges and units.
 
 ### velox-runtime
 
-[`lib.rs`](../crates/runtime/velox-runtime/src/lib.rs) loads the catalog, normalizes samples, evaluates freshness and invokes Wasm rules. [`cli.rs`](../crates/runtime/velox-runtime/src/cli.rs) reads replay records and runs the collector and observers. The binaries select their roles.
+[`lib.rs`](../crates/runtime/velox-runtime/src/lib.rs) re-exports the public API. [`catalog.rs`](../crates/runtime/velox-runtime/src/catalog.rs) loads signals and applies the shared ingestion rules. [`observation.rs`](../crates/runtime/velox-runtime/src/observation.rs) applies Wasm scoring to eligible values.
+
+[`cli.rs`](../crates/runtime/velox-runtime/src/cli.rs) parses arguments and prepares replay. The [observer loop](../crates/runtime/velox-runtime/src/cli/observer.rs) attaches the reader, tracks losses and writes output. It handles diagnostic output and spool appends directly. [Sentinel](../crates/runtime/velox-runtime/src/cli/observer/sentinel.rs) records quarantine and scores. [Metrics](../crates/runtime/velox-runtime/src/cli/observer/metrics.rs) aggregates frames and emits one summary.
 
 | Entry point | Responsibility |
 | --- | --- |
@@ -99,13 +101,15 @@ Use [`tests/sealed_process.rs`](../crates/runtime/velox-shm-ipc/tests/sealed_pro
 
 ### velox-metrics-ns
 
+[`sampling.rs`](../crates/observability/velox-metrics-ns/src/sampling.rs) decides whether to drop, batch or emit a span immediately.
+
 [`lib.rs`](../crates/observability/velox-metrics-ns/src/lib.rs) exports the metric and tracing primitives. [`histogram.rs`](../crates/observability/velox-metrics-ns/src/histogram.rs) records latency distributions. [`observability.rs`](../crates/observability/velox-metrics-ns/src/observability.rs) provides fault counters and a compact histogram. [`otel_ctx.rs`](../crates/observability/velox-metrics-ns/src/otel_ctx.rs) carries trace context and [`trace_ring.rs`](../crates/observability/velox-metrics-ns/src/trace_ring.rs) buffers trace events. The shared IPC frame uses trace context without taking on HTTP delivery.
 
 ### velox-metrics-exporter
 
-[`lib.rs`](../crates/observability/velox-metrics-exporter/src/lib.rs) coordinates ring draining and pending output. [`adaptive_sampler.rs`](../crates/observability/velox-metrics-exporter/src/adaptive_sampler.rs) decides whether to drop, batch or emit a span immediately. [`otlp_json.rs`](../crates/observability/velox-metrics-exporter/src/otlp_json.rs) builds OTLP JSON. [`export_pipeline.rs`](../crates/observability/velox-metrics-exporter/src/export_pipeline.rs) connects sampling to guarded dispatch. [`http_sink.rs`](../crates/observability/velox-metrics-exporter/src/http_sink.rs) and [`http_sink/receipt.rs`](../crates/observability/velox-metrics-exporter/src/http_sink/receipt.rs) handle HTTP delivery and receipt checks.
+[`lib.rs`](../crates/observability/velox-metrics-exporter/src/lib.rs) coordinates ring draining and pending output. [`otlp_json.rs`](../crates/observability/velox-metrics-exporter/src/otlp_json.rs) builds OTLP JSON. [`export_pipeline.rs`](../crates/observability/velox-metrics-exporter/src/export_pipeline.rs) connects sampling to guarded dispatch. [`http_sink.rs`](../crates/observability/velox-metrics-exporter/src/http_sink.rs) and [`http_sink/receipt.rs`](../crates/observability/velox-metrics-exporter/src/http_sink/receipt.rs) handle HTTP delivery and receipt checks.
 
-The runtime imports sampling types from this package even during offline replay. That dependency does not enable network export. Check [`http_sink/tests/preflight.rs`](../crates/observability/velox-metrics-exporter/src/http_sink/tests/preflight.rs) and the [retention probe](../crates/observability/velox-metrics-exporter/examples/retention_probe.rs) for transport changes.
+The exporter re-exports the sampler at the package root and under `adaptive_sampler`. Runtime code imports it directly from metrics-ns. Check [`http_sink/tests/preflight.rs`](../crates/observability/velox-metrics-exporter/src/http_sink/tests/preflight.rs) and the [retention probe](../crates/observability/velox-metrics-exporter/examples/retention_probe.rs) for transport changes.
 
 ## Delivery
 

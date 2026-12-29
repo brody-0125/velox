@@ -6,6 +6,10 @@
 
 CLI는 최대 16 MiB의 입력 전체를 검사합니다. 파싱한 레코드나 Wasmtime이 사용하는 메모리는 이 한도에 포함되지 않습니다.
 
+[관측 루프](../../crates/runtime/velox-runtime/src/cli/observer.rs)는 입력에 연결한 뒤 준비 완료를 보고합니다. 링이 비어 있거나 사용 중이면 대기 시간을 초기화하지 않습니다. 메트릭은 마지막에 한 번, 다른 역할은 프레임마다 한 줄씩 출력합니다.
+
+Sentinel은 `observe`에서 프레임 품질을 한 번 판정하고 점수를 포함한 결과를 직렬화합니다. 나머지 런타임 독자는 `Catalog::local_record`를 사용합니다. Sentinel의 `quality`와 진단 출력의 `signal_quality`를 구분하고 규칙 격리 보고, 감사 기록, 출력 순서를 유지합니다.
+
 ```mermaid
 flowchart TD
     A[Validated input] --> B{Invocation}

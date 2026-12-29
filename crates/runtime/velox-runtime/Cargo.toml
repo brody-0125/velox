@@ -18,7 +18,6 @@ velox-shm-ipc = { path = "../velox-shm-ipc" }
 velox-os-adapters = { path = "../../platform/velox-os-adapters" }
 velox-wasm-host = { path = "../velox-wasm-host", default-features = false }
 velox-metrics-ns = { path = "../../observability/velox-metrics-ns" }
-velox-metrics-exporter = { path = "../../observability/velox-metrics-exporter" }
 velox-spool = { path = "../../delivery/velox-spool" }
 
 [dev-dependencies]
