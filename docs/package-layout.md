@@ -75,6 +75,8 @@ Start with [signals.yaml](../canonical_model/signals.yaml) for ranges and units.
 | [spool_writer](../crates/runtime/velox-runtime/src/bin/spool_writer.rs) | Write observations to local storage |
 | [local_diag_cli](../crates/runtime/velox-runtime/src/bin/local_diag_cli.rs) | Emit canonical diagnostic records |
 
+- [`provider.rs`](../crates/runtime/velox-runtime/src/provider.rs) decodes JSONL. [`ingest.rs`](../crates/runtime/velox-runtime/src/ingest.rs) prepares v1 batches. [`measurement.rs`](../crates/runtime/velox-runtime/src/measurement.rs) binds channels for the [shared provider contract](signal-providers.md).
+
 - [`cli/sealed_replay.rs`](../crates/runtime/velox-runtime/src/cli/sealed_replay.rs) seals the input once and runs five readers in sequence. The VSS binary comes from a [different package](#velox-vss-adapter).
 - [`lifecycle.rs`](../crates/runtime/velox-runtime/src/lifecycle.rs) tracks readiness and recovery. [`subscription.rs`](../crates/runtime/velox-runtime/src/subscription.rs) separately tracks usable values for one source and signal. A ready process can still have stale data.
 - [`tests/offline_runtime.rs`](../crates/runtime/velox-runtime/tests/offline_runtime.rs) exercises processes. [`tests/wheel_speed_replay.rs`](../crates/runtime/velox-runtime/tests/wheel_speed_replay.rs) checks signal identity and input rejection. [`tests/subscription.rs`](../crates/runtime/velox-runtime/tests/subscription.rs) checks freshness policy.
