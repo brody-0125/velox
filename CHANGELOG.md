@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - [Design baseline](docs/design/README.md), [decision records](docs/decisions/README.md) and [Korean companion guides](README.ko.md).
 - [Clock and retention checks](docs/time-retention.md) for every active NTS source, optional remeasurement after the journal write, mTLS commit receipts, restored backups and a real Collector outage. Upgrade journal readers before writers can emit `clock-expired`.
+- [Offline history verification](docs/time-retention.md#verify-the-complete-history-offline) checks all closed checkpoints against the sender inventories. An expired time grant during envelope validation now yields a local audit without UTC.
+- [One-way clock delay](docs/time-retention.md#delay-one-direction-between-the-time-endpoints) and a [delayed Collector restore into Jaeger](docs/time-retention.md#query-traces-after-a-delayed-queue-restore) with separate checks for event age and storage duration.
 - Sealed Linux replay, per-message peer credentials, measured NTS clock evidence and authenticated HTTP offload.
 - Atomic HTTP outbox, durable duplicate suppression, receipt reconciliation and interruption tests.
 - Per-image SPDX inventory, offline container replay and independent signature checks for runtime review.

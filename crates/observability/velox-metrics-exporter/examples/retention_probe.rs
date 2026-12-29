@@ -40,7 +40,10 @@ async fn main() {
     let dict = b"telemetry resourceSpans spanId traceId startTimeUnixNano";
     let hash = format!("{:x}", Sha256::digest(dict));
     let mut pipeline = OtlpExportPipeline::new(10000, 16384, 500, dict, 8, &hash, 1).unwrap();
-    let clock = host_clock::measure();
+    let measured = host_clock::measure();
+    let paired = mode.as_deref() == Some("pair");
+    // Check contributors on the actual probe, even if a prior diagnostic passed.
+    let clock = measured.filter(|c| !paired || c.has_minimum_contributors(2));
     let boot = VehicleOsAdapter::read_boottime_ns().unwrap();
     let utc = u64::try_from(
         SystemTime::now()
@@ -90,7 +93,7 @@ async fn main() {
         if mode.as_deref() == Some("expire") {
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
-        let sent = if mode.as_deref() == Some("recheck") {
+        let sent = if paired || mode.as_deref() == Some("recheck") {
             spool
                 .send_with_time_recheck(&sink, batch, clock.as_ref().unwrap())
                 .await
@@ -112,5 +115,5 @@ async fn main() {
     };
     eprintln!("spool_writer={}", json!(spool.metrics()));
     spool.shutdown().await.unwrap();
-    println!("{}", json!({"result":result,"evidence":clock}));
+    println!("{}", json!({"result":result,"evidence":measured}));
 }

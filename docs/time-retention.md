@@ -11,6 +11,7 @@ HOLD. Each path uses a separate receiver and a separate set of probes.
 | Rust exporter to the reference receiver | Exact `commit-v1` receipt over mutual TLS (mTLS) | Compare a closed backup with the sender journal |
 | OpenTelemetry Collector to a test backend | Count HTTP 200 responses for the outage experiment | Recover the persistent queue and compare all normalized spans with the generated inputs |
 | Direct OTLP to Jaeger with Badger | Count HTTP 200 responses from the local test instance | Query both groups of synthetic traces before and after expiry and restart |
+| Restored Collector queue to Jaeger with Badger | Count admission at the Collector while Jaeger is absent | Query the same trace IDs after restoration, at the event age limit and across the storage window |
 
 ## Decide whether to send
 
@@ -36,8 +37,11 @@ while a new reply is still pending. It cannot detect an outage before
 the reports reflect it. No source address, socket identity or absolute time
 appears in the diagnostic JSON.
 
-Create checked spans with `process_host_span`. A later reading cannot upgrade
-a local-only event. Choose one of the following calls on
+Create checked spans with `process_host_span`. If the clock check fails
+when the exporter validates the completed envelope, it discards that
+envelope and returns a boot-relative `LocalOnly` audit without UTC.
+Persist that outcome locally. A later reading cannot upgrade it. Other
+guard errors still propagate. Choose one of the following calls on
 `ResilientOtlpHttpSink`.
 
 - `send_with_time` checks the supplied measurement before staging and
@@ -53,6 +57,16 @@ a local-only event. Choose one of the following calls on
   50 ms budget after the larger error estimate. Each measurement still
   expires after 250 ms. This checks continuity at the observation points.
   It cannot exclude a transient change that reversed between them.
+
+The standard policy can accept one qualified source. To require two
+contributors, filter the actual measurement with
+`host_clock::measure().filter(|c| c.has_minimum_contributors(2))`.
+Pass that filtered evidence to `process_host_span` and use the same
+evidence for the remeasurement path. A separate earlier diagnostic can
+see a different contributor set. The count includes selected and combined
+sources only. It supplies no time authorization by itself. Every clock
+check still applies. A source change during staging invalidates the
+remeasurement.
 
 A missing, stale or inconsistent second reading never starts a request.
 The sender atomically marks the original complete batch `clock-expired`.
@@ -129,7 +143,9 @@ Use an isolated Linux amd64 machine with root privileges, a native Linux
 filesystem, the repository's locked Rust dependencies, Python 3.11 or later,
 SQLite 3.37 or later, OpenSSL 3, iproute2, util-linux, strace and NTS-enabled
 chrony. The tested chrony version is 4.8 with the `_chrony` service account.
-Use new output directories. Run from a trusted checkout.
+Use new output directories. The example directories under `replay-output-*`
+are excluded from Git and the Docker build context. Keep any other output
+outside both. Run from a trusted checkout.
 
 ```bash
 cargo fetch --locked
@@ -138,12 +154,15 @@ scripts/test-time-retention.sh ./replay-output-faults
 
 The wrapper creates private network, mount and PID namespaces. It mounts
 a private `/run` and a separate 96 KiB filesystem for the full-disk test.
-Only the loopback interface is present. Addresses in `192.0.2.0/24` on
-that interface exercise the nonlocal Rust checks. Both chrony processes use
+The default tests use only loopback. Addresses in `192.0.2.0/24` on
+that interface exercise the nonlocal Rust checks. The one-way delay test
+adds a private bridge and three virtual Ethernet pairs. Both chrony processes use
 [`-x`](https://chrony-project.org/doc/4.8/chronyd.html) with system-clock
-control disabled. The wrapper drops the clock and administration capabilities
-after setup. The emulated reference and the client share the host clock.
-Two tested addresses refer to the same server.
+control disabled. The wrapper drops clock control, network administration
+and mount privileges for both time endpoints. Only the isolated bridge
+supervisor retains administration privileges to set up the links and read
+queue counters. The emulated reference and the client share the host clock.
+The default combined-source test uses two addresses of the same server.
 
 Inspect `report.json`. The tests cover an untrusted CA, plain NTP, a mixed
 pair, a fully authenticated pair, an 80 ms correction, loss and reacquisition.
@@ -167,6 +186,57 @@ Exit 0 means a consistent inventory with no unknown attempts. Exit 1 signals
 a failed integrity or reconciliation check. Exit 2 preserves unresolved
 attempts even if the receiver contains their bytes. None authorizes deployment.
 
+### Pause one contributing server
+
+```bash
+scripts/test-time-retention.sh ./replay-output-pair --pause-sources
+```
+
+The [two-server test](../scripts/clock_sources_probe.py) uses a separate
+chrony process and certificate authority for each server. The private
+client requires two selectable sources. Both servers still use the same
+host clock. See the [chrony configuration reference](https://chrony-project.org/doc/4.8/chrony.conf.html)
+for address binding and certificate sets.
+
+The paired sender first receives a single authenticated source within
+budget. It must keep that probe local. With both contributors present,
+the test pauses the combined source first and the selected source next.
+Each pause lasts at least 12 seconds. Count a missed poll only when both
+source roles stay unchanged across the read, the paused source has the
+same even reach value and the other server has a recent reply. During
+such an interval UTC must stay withheld and the test probe must remain
+local. A reading can still qualify before a missed poll appears. Expect
+one initial receipt, one after each recovery and no unresolved deliveries.
+
+### Check recovery after a longer outage
+
+Use distinct output directories for the two recovery policies.
+
+```bash
+scripts/test-time-retention.sh ./replay-output-wait --recover-sources wait
+scripts/test-time-retention.sh ./replay-output-restart --recover-sources restart
+```
+
+Each [recovery run](../scripts/clock_recovery_probe.py) pauses both private
+servers for six minutes. One resumes for a minute before the other.
+The test samples on both sides of 300 seconds and requires all 27 probes
+to stay local. A source can lose selection well before the age limit.
+The receiver then resumes from a checked copy in a new directory.
+
+`wait` keeps the existing client. `restart` replaces only the test client
+inside the private namespace. Both modes allow up to 120 seconds to observe
+two authenticated contributors together. If that condition remains unmet,
+the test publishes the unchanged inventory and exits 2. Examine
+`readings.jsonl`, `recovery.jsonl` and `report.json`. Check
+`recovery.pair_confirmed` to distinguish this outcome from invalid arguments.
+An unexpected failure can prevent publication of the final report.
+
+After recovery the test delays one storage operation by 3,350 ms. That
+batch must stay on the sender even with a fresh clock reading. A separate
+probe with 350 ms of delay must reach the restored receiver. The final
+backup must match both receipts. These commands do not restart the host
+daemon or provide an automatic recovery policy for deployed equipment.
+
 ### Add delay to the private loopback interface
 
 On Linux with `tc` and [netem](https://man7.org/linux/man-pages/man8/tc-netem.8.html),
@@ -185,6 +255,30 @@ zero usable readings and a local-only probe. Check the measured fields in
 `samples.jsonl` and the stored count in `report.json`. The configured delay
 describes the loopback queue. Use the chrony reports for the observed delay.
 
+### Delay one direction between the time endpoints
+
+To test path asymmetry, use a private bridge between the client, a UDP relay
+and the server in three network namespaces. Linux must support bridges
+and veth pairs. The setup process creates the namespaces under the private `/run`.
+Neither endpoint can administer the network or change the clock.
+
+```bash
+scripts/test-time-retention.sh ./replay-output-request-low --delay-ms 5 request
+scripts/test-time-retention.sh ./replay-output-request-high --delay-ms 75 request
+scripts/test-time-retention.sh ./replay-output-reply-low --delay-ms 5 reply
+scripts/test-time-retention.sh ./replay-output-reply-high --delay-ms 75 reply
+```
+
+NTS key exchange stays direct. The server advertises the private relay
+address for UDP time packets. The relay holds only the requested direction
+and forwards the original bytes. Telemetry stays local. Require at least
+one exchange, a reply for every forwarded request and a measured hold
+of at least the configured interval for each exchange. Independently check
+that the median root delay is at least 90% of the configured interval among
+authenticated recent polls.
+This is a fixture check. The same 50 ms admission limit applies throughout.
+The endpoints still share a host clock.
+
 ## Separate elapsed time from event timestamps
 
 ```bash
@@ -196,7 +290,7 @@ python3 -I scripts/retention_calendar.py ./replay-output-calendar
 The first two commands each observe 20 hours of monotonic time. The first
 requests a new measurement before HTTP. The second uses the original reading
 for both checks. Both start with a confirmed transfer and then sample once
-per minute. Each hour, the test script stops the receiver, reopens the database,
+per minute. Each hour, the harness stops the receiver, reopens the database,
 verifies a backup copy and compares the sender ledger. After 10 hours it
 restores the verified backup into a fresh directory and continues there.
 At the end it verifies the first backup again.
@@ -205,13 +299,59 @@ Inspect `samples.jsonl`, `report.json` and the checkpoint inventories. Count
 the initial transfer separately from scheduled samples. Check the longest
 process duration, observations over 12 seconds, skipped slots, time-based
 denials and uncertain HTTP outcomes. A 120-second supervisor deadline allows
-for slow storage and process shutdown during a soak. The sender still enforces
+for slow storage during both delayed writes and soaks. The sender still enforces
 its original clock limits and 3-second HTTP timeout. A failed supervised
 probe stops the run and leaves `interrupted.json` if the marker can be written.
 Preserve both stores and reconcile the actual records before further action.
 Treat an incomplete run separately. Never retry the same staged delivery.
 
-The final command writes 16,384 deterministic fixtures marked one hour
+### Verify the complete history offline
+
+Stop the writers before capturing a digest. On the trusted lab machine
+run the following command for each completed test. Use `single` with
+`replay-output-single` and `recheck` with `replay-output-soak`.
+
+```bash
+python3 -I scripts/verify_retention_history.py ./replay-output-soak \
+    --seconds 72000 --policy recheck --capture
+```
+
+Store `history_sha256` separately. The digest covers the report with all
+backup hashes, the samples and each sender inventory. For a later audit,
+use the saved digest in `HISTORY_PIN`. Preserve directory and file modes
+when copying the closed files to a private Linux filesystem.
+
+```bash
+python3 -I scripts/verify_retention_history.py ./replay-output-soak \
+    --seconds 72000 --policy recheck --sha256 "$HISTORY_PIN"
+```
+
+The [history verifier](../scripts/verify_retention_history.py) checks each
+backup and receipt, the order of receiver records and continuity of the
+sender entries. It matches the synthetic trace sequence to each observation.
+The initial probe uses IDs 0 through 9. Timed probes start at 100 and
+advance once per actual sample, even when a sample stays local. Skipping a
+scheduled slot does not consume a probe number.
+
+Inspect `unconfirmed_samples` when a response is missing. Each entry lists
+the probe number, scheduled elapsed seconds and whether the verified backup
+contains its two spans. Presence requires a matching sender binding. Absence
+refers only to the checked archive. Neither result authorizes a replay or
+changes the sender's receipt state.
+
+The verifier also recomputes the initial error estimate and checks
+the recorded admission limits on staged attempts. The redacted diagnostics
+cannot reconstruct the sender's private source identities or its final
+live clock check. The verifier compares observation times and decisions
+with each checkpoint and the final totals. Exit 1 rejects incomplete
+or inconsistent evidence. Exit 2 preserves unresolved deliveries. Exit 0
+means all checks passed. Only a comparison with a supplied digest sets
+`checked_against_pin` to true. A fresh digest cannot authenticate earlier
+files. The verifier never retries a delivery or modifies a backup.
+
+### Replay a synthetic calendar
+
+The `retention_calendar.py` command writes 16,384 deterministic fixtures marked one hour
 apart starting on 1 January 2028. It restores a copy at day 180, verifies
 the original receipt at each checkpoint and exercises refusal at capacity.
 The final event label is 16,383 hours after the first. The command leaves
@@ -285,6 +425,47 @@ The test pins the version because it uses Jaeger's
 [internal query interface](https://www.jaegertracing.io/docs/1.76/architecture/apis/#http-json-internal).
 A missing query result shows a change in visibility. Physical deletion,
 retention in backups and legal hold enforcement require separate evidence.
+
+## Query traces after a delayed queue restore
+
+Use [the combined test](../scripts/test_collector_jaeger.py) to distinguish
+elapsed time in the Collector queue from time in query storage. Use the same
+three pinned Linux amd64 images as the preceding tests. Add `--pull` to fetch missing
+images before the isolated test. The default uses local images. It publishes no ports and uses separate mTLS
+credentials at Collector ingress and Jaeger ingress. Only the isolated
+fixture queries the loopback HTTP API. All time fields are synthetic.
+
+```bash
+python3 -I scripts/test_collector_jaeger.py --pull
+python3 -I scripts/test_collector_jaeger.py --hold-seconds 14400 --ttl-seconds 43200
+```
+
+The default holds the stopped queue for one minute with a three-minute
+Badger TTL. The longer command uses a four-hour hold and a twelve-hour TTL.
+Allow the sum of both intervals plus time for startup, checks and restarts.
+The queue must stay offline for at least 60 seconds and at most a third
+of the TTL. The maximum test TTL is 18 hours. Capture standard output and
+the progress log separately. Save the queue hash from the log at shutdown.
+
+1. Admit 32 synthetic traces while the backend is absent. Observe a refused
+   connection, kill the Collector and hash the closed queue. Copy the queue
+   to a fresh volume after the hold. Check the digest before and after copying.
+2. Confirm that none of the 32 IDs is visible before starting the replacement
+   Collector. Check both spans of every trace after drain and again after
+   killing and restarting Jaeger. These queries bound the first storage time.
+3. Send 32 more traces through the live Collector. Observe both groups
+   before the first event timestamp reaches the TTL. Record visibility
+   again after it crosses the TTL while the oldest possible stored copy
+   is still younger. Keep the actual result for that interval.
+4. After a full TTL from the first confirmed drain, require the first group
+   to be absent and the newer group to remain intact. Repeat after another
+   forced restart. Compare active, boot and wall times in `checks`.
+
+The test uses the Compose example's Jaeger 1.76.0 for compatibility.
+[Jaeger v1 support ended on 31 December 2025](https://github.com/jaegertracing/jaeger/issues/6321).
+Keep it isolated. Before field use, select a supported deployment and repeat
+the tests against its storage and deletion policies. Set an explicit limit
+on queue residence if the retention requirement starts at event creation.
 
 ## Evidence still needed for release
 

@@ -43,3 +43,7 @@ configuration. It publishes no host ports and leaves the Compose stack alone.
 The independent [Jaeger test](time-retention.md#check-the-jaeger-query-window)
 uses a private Badger volume and a short test retention period. Its settings
 apply only to that test.
+The [combined test](time-retention.md#query-traces-after-a-delayed-queue-restore)
+delivers a restored Collector queue to Jaeger over mTLS. It checks the
+event age and the storage window separately. Keep version 1.76.0 in the
+isolated lab. [Jaeger v1 support ended in 2025](https://github.com/jaegertracing/jaeger/issues/6321).

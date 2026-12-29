@@ -78,6 +78,12 @@ impl ClockEvidence {
         self.current_pair()
             .is_some_and(|(boot, utc)| self.trusted_at(boot, utc))
     }
+    /// Additional admission filter for sites requiring multiple contributors.
+    /// Counts only the selected and combined peers. This check alone neither
+    /// authorizes UTC nor establishes that the clocks are independent.
+    pub fn has_minimum_contributors(&self, minimum: usize) -> bool {
+        minimum > 0 && (minimum..=MAX_SOURCES).contains(&self.sources)
+    }
     /// A new measurement may authorize the one pending HTTP execution only
     /// after a trusted preflight. Never use it to retimestamp old events.
     pub fn trusted_successor_of(&self, prior: &Self) -> bool {
@@ -538,6 +544,29 @@ mod tests {
                 contributors,
             },
         }
+    }
+    #[test]
+    fn contributor_floor_cannot_replace_time_or_continuity_checks() {
+        let mut pair = fixture();
+        assert!(pair.has_minimum_contributors(1));
+        assert!(!pair.has_minimum_contributors(0));
+        assert!(!pair.has_minimum_contributors(2));
+        pair.sources = 2;
+        pair.selection.contributors[1] = Some(("192.0.2.4".parse().unwrap(), 2));
+        assert!(pair.has_minimum_contributors(2));
+        assert!(!pair.has_minimum_contributors(MAX_SOURCES + 1));
+        let mut next = pair;
+        next.boot_ns += SECOND;
+        next.utc_ns += SECOND;
+        next.sampled_at += std::time::Duration::from_secs(1);
+        assert!(next.successor_at(&pair, next.boot_ns, next.utc_ns));
+        next.sources = 1;
+        next.selection.contributors[1] = None;
+        assert!(next.trusted_at(next.boot_ns, next.utc_ns));
+        assert!(!next.successor_at(&pair, next.boot_ns, next.utc_ns));
+        pair.nts_authenticated = false;
+        assert!(pair.has_minimum_contributors(2));
+        assert!(!pair.trusted_at(pair.boot_ns, pair.utc_ns));
     }
     #[test]
     fn remeasurement_requires_continuity_and_two_valid_readings() {

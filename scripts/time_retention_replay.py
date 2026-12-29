@@ -23,7 +23,7 @@ import retention_store as store
 RUN = Path("/run")
 TLS = RUN / "velox-runtime"
 NTS = RUN / "velox-time"
-SOAK_WATCHDOG = 120  # Supervises the process, never the time or HTTP grant.
+SOAK_WATCHDOG = 120  # Supervises probe processes, never the time or HTTP grant.
 
 
 def run(*cmd, cwd=None, timeout=12):
@@ -71,28 +71,42 @@ def setup():
         shutil.chown(path, user="_chrony", group="_chrony")
 
 
+def stop_daemon(proc):
+    """Reap this namespace's child even if graceful shutdown takes too long."""
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
 @contextmanager
 def daemon(name, config):
     path = NTS / (name + ".conf")
     path.write_text(f"cmdport 0\npidfile /run/{name}/pid\nbindcmdaddress /run/{name}/chronyd.sock\n"
                     + config, encoding="ascii")
-    with subprocess.Popen(["chronyd", "-d", "-x", "-4", "-f", path], stderr=subprocess.DEVNULL) as proc:
+    with subprocess.Popen(["chronyd", "-d", "-x", "-4", "-f", path]) as proc:
+        def ready():
+            if proc.poll() is not None:
+                raise RuntimeError(f"{name} stopped during startup ({proc.returncode})")
+            return (RUN / name / "chronyd.sock").is_socket()
+
         try:
-            wait_for(lambda: proc.poll() is None and (RUN / name / "chronyd.sock").is_socket(),
-                     "chronyd startup")
+            wait_for(ready, "chronyd startup")
             yield proc
         finally:
-            proc.terminate()
-            proc.wait(timeout=5)
+            stop_daemon(proc)
 
 
-def upstream():
+def upstream(*, relay=False):
     return daemon("upstream", """local stratum 2
 port 123
 allow 192.0.2.0/24
 ntsservercert /run/velox-time/clock.pem
 ntsserverkey /run/velox-time/clock.key
-""")
+""" + ("ntsntpserver 192.0.2.4\n" if relay else ""))
 
 
 def client(mode="nts"):
@@ -238,17 +252,34 @@ def selected():
     return sample if sample["time_trusted"] else None
 
 
-def sender_command(seq, expire=False, slow_sync=False, recheck=False):
-    args = ["expire"] if expire else ["recheck"] if recheck else []
+def sender_command(seq, expire=False, slow_sync=False, recheck=False, paired=False):
+    store.require(not paired or (recheck and not expire), "pair mode requires remeasurement")
+    mode = "pair" if paired else "recheck"
+    args = ["expire"] if expire else [mode] if recheck else []
     # Delay completion of the probe's first real fsync. Limit tracing to
     # this child and discard it. No database or clock result is stubbed.
-    prefix = ["strace", "-qq", "-e", "trace=fsync", "-o", "/dev/null",
+    prefix = ["strace", "-f", "-qq", "-e", "trace=fsync", "-o", "/dev/null",
               "--inject=fsync:delay_exit=350ms:when=1"] if slow_sync else []
     return [*prefix, BIN / "retention_probe", str(seq), *args]
 
 
-def send(seq, timeout=12, **kwargs):
-    return json.loads(run(*sender_command(seq, **kwargs), cwd=OUT, timeout=timeout))
+def run_probe(seq, cmd, timeout=SOAK_WATCHDOG):
+    try:
+        return json.loads(run(*cmd, cwd=OUT, timeout=timeout))
+    except (subprocess.SubprocessError, OSError, ValueError) as error:
+        # A timed-out process can have reached any persistence stage. Never
+        # infer a disposition from the exit status or replay the attempt.
+        note = {"sequence": seq, "error": type(error).__name__, "release": "HOLD",
+                "automatic_replay": False, "requires_reconciliation": True}
+        try:
+            (OUT / "interrupted.json").write_bytes(store.canonical(note) + b"\n")
+        except OSError:
+            error.add_note("Could not write the interruption marker")
+        raise
+
+
+def send(seq, timeout=SOAK_WATCHDOG, **kwargs):
+    return run_probe(seq, sender_command(seq, **kwargs), timeout)
 
 
 def stop_during_staging(clock_client):
@@ -260,11 +291,10 @@ def stop_during_staging(clock_client):
             deadline = time.monotonic() + 10
             while proc.poll() is None and time.monotonic() < deadline:
                 if any((OUT / "primary").glob(".pending-medium_window.ndjson.*")):
-                    clock_client.terminate()
-                    clock_client.wait(timeout=5)
+                    stop_daemon(clock_client)
                     break
                 time.sleep(.005)
-            out, _ = proc.communicate(timeout=5)
+            out, _ = proc.communicate(timeout=SOAK_WATCHDOG)
             result = json.loads(out)
             if clock_client.poll() is not None:
                 store.require(result["result"] == "expired-after-stage", "clock loss during commit")
@@ -273,12 +303,12 @@ def stop_during_staging(clock_client):
     raise RuntimeError("could not observe a staged transaction")
 
 
-def attempt(seq, expected, recheck=False, slow_sync=False):
+def attempt(seq, expected, recheck=False, slow_sync=False, timeout=SOAK_WATCHDOG, paired=False):
     # An unavailable measurement may only produce a *different* local-only
     # observation. Never retry a staged delivery, regardless of its outcome.
     for index in range(10):
         result = send(100 * seq + index, expire=expected == "expired",
-                      slow_sync=slow_sync, recheck=recheck)
+                      slow_sync=slow_sync, recheck=recheck, paired=paired, timeout=timeout)
         if expected == "local-only":
             store.require(result["result"] == expected, "must keep untrusted probe local")
         if result["result"] == expected:
@@ -385,8 +415,7 @@ def faults():
             results["first_archive"], anchor = checkpoint(ROOT, "early", None)
             store.require(anchor[0] == 2 and results["first_archive"]["clock_expired"] >= 2,
                           "wrong initial count or missing expiry")
-            server.terminate()
-            server.wait(timeout=5)
+            stop_daemon(server)
 
             def lost():
                 sample = clock()
@@ -438,15 +467,7 @@ def disk_full():
 
 def timed_probe(sequence, recheck):
     start = time.monotonic_ns()
-    try:
-        result = send(sequence, recheck=recheck, timeout=SOAK_WATCHDOG)
-    except (subprocess.SubprocessError, OSError, ValueError) as error:
-        # A timed-out process can have reached any persistence stage. Never
-        # infer a disposition from the exit status or replay the attempt.
-        note = {"sequence": sequence, "error": type(error).__name__, "release": "HOLD",
-                "automatic_replay": False, "requires_reconciliation": True}
-        (OUT / "interrupted.json").write_bytes(store.canonical(note) + b"\n")
-        raise
+    result = send(sequence, recheck=recheck)
     return dict(result, process_ns=time.monotonic_ns() - start)
 
 
@@ -460,8 +481,8 @@ def soak(seconds, recheck=True):
     switched = None
     with upstream() as reference, client() as observer, (OUT / "samples.jsonl").open("xb") as log:
         wait_for(selected, "initial NTS")
-        with receiver(ROOT):
-            first = attempt(0, "accepted", recheck=recheck)
+        with receiver(ROOT, startup_timeout=SOAK_WATCHDOG):
+            first = attempt(0, "accepted", recheck=recheck, timeout=SOAK_WATCHDOG)
             accepted += 1
         start = time.monotonic_ns()
         boot = time.clock_gettime_ns(time.CLOCK_BOOTTIME)

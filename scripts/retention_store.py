@@ -121,7 +121,7 @@ def empty_file(path):
     os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
 
 
-def scan(db, checkpoint=None):
+def scan(db, checkpoint=None, *, include_probes=False):
     """Validate every committed row and, if supplied, an earlier external prefix."""
     require(db.execute("PRAGMA integrity_check(1)").fetchall() == [("ok",)], "damaged database")
     schema = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchall()
@@ -137,6 +137,10 @@ def scan(db, checkpoint=None):
         if checkpoint == (seq, head):
             matched = True
         records[ident] = journal_binding(wire, receipt)
+        if include_probes:
+            # commit() has already checked the exact canonical two-span body.
+            spans = json.loads(wire)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            records[ident]["probe"] = int(spans[0]["traceId"][16:], 16)
     require(matched, "checkpoint missing or changed")
     return (len(records), head), size, records
 
@@ -231,7 +235,7 @@ def open_archive(root, *, create=False, checkpoint=None):
         os.close(lock)
 
 
-def verify_snapshot(root, pin):
+def verify_snapshot(root, pin, *, include_probes=False):
     """Open a closed backup read-only, using an independently retained SHA-256."""
     root = Path(root)
     check_path(root, directory=True)
@@ -239,7 +243,7 @@ def verify_snapshot(root, pin):
     require(list(root.iterdir()) == [path] and file_digest(path) == pin, "unexpected snapshot")
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
-        result = scan(db)
+        result = scan(db, include_probes=include_probes)
         require(result[2], "empty snapshot")
         return result
 

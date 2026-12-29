@@ -1,0 +1,68 @@
+name: Retention integration
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/retention-integration.yml'
+      - 'scripts/*retention*'
+      - 'scripts/clock_*'
+      - 'scripts/*otel_recovery*'
+      - 'scripts/test_collector_jaeger.py'
+      - 'deploy/otel/retention-replay.yaml'
+      - 'crates/observability/velox-metrics-exporter/**'
+      - 'crates/platform/velox-os-adapters/src/host_clock.rs'
+      - 'crates/delivery/velox-bridge/**'
+      - 'crates/delivery/velox-spool/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collector-jaeger:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Restore the offline queue and verify two trace cohorts across restarts
+        run: python3 -I scripts/test_collector_jaeger.py --pull
+  clock-replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare chrony binaries without installing a host time service
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends strace iproute2 libedit2 libtomcrypt1
+          apt-get download chrony
+          dpkg-deb -x chrony_*.deb pkg
+          echo "$RUNNER_TEMP/pkg/usr/sbin" >> "$GITHUB_PATH"
+          test -x /usr/bin/chronyc || sudo install pkg/usr/bin/chronyc /usr/bin/chronyc
+          id _chrony || sudo useradd --system --user-group --no-create-home _chrony
+          pkg/usr/sbin/chronyd -v
+      - name: Build locked probes
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo fetch --locked
+          cargo build --locked --offline -p velox-metrics-exporter --example retention_probe \
+            -p velox-spool --example reconcile_http -p velox-os-adapters --example clock_evidence
+      - name: Exercise late expiry and check closed history against its pin
+        run: |
+          run_replay() {
+            sudo env PATH="$PATH" RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN" \
+              CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" \
+              bash scripts/test-time-retention.sh "$@"
+          }
+          run_replay ./replay-output-request --delay-ms 5 request
+          run_replay ./replay-output-reply --delay-ms 75 reply
+          run_replay ./replay-output-faults
+          run_replay ./replay-output-soak --soak-seconds 30
+          verify=(sudo python3 -I scripts/verify_retention_history.py ./replay-output-soak --seconds 30 --policy recheck)
+          pin="$("${verify[@]}" --capture | jq -er .history_sha256)"
+          "${verify[@]}" --sha256 "$pin"
+          run_replay ./replay-output-pair --pause-sources
