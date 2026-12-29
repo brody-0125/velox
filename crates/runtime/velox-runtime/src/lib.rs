@@ -12,6 +12,7 @@ use velox_wasm_host::PooledWasmHost;
 
 mod catalog;
 mod observation;
+mod replay_rule;
 pub use catalog::{Catalog, ReplayRecord};
 pub use observation::{observe, Observation};
 
