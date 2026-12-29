@@ -7,7 +7,8 @@ from copy import deepcopy
 U64 = (1 << 64) - 1
 MAX_LINE = 4096
 MAX_EVENTS = 4096
-MAX_SESSIONS = 64
+MAX_SESSIONS = 32
+EPOCHS = ("sim-a", "sim-b")
 # A physical channel never chooses its target ID. GNSS stays fixture-only.
 CHANNELS = {
     "wheel-reference": {key: -3 for key in (
@@ -49,6 +50,8 @@ def _invalid_number(token):
 
 def parse_line(line):
     require(len(line.encode("utf-8")) <= MAX_LINE, "record too long")
+    line = line.removesuffix("\n").removesuffix("\r")
+    require("\n" not in line and "\r" not in line, "expected one JSON line")
     try:
         return json.loads(line, object_pairs_hook=_unique, parse_float=_invalid_number,
                           parse_constant=_invalid_number)
@@ -65,7 +68,7 @@ def check_sample(sample, profile):
     integer(sample["sequence"], 1)
     # An identified but wrong unit is a measurement fault for the receiver.
     unit = sample["unit"]
-    require(isinstance(unit, str) and 1 <= len(unit) <= 32, "invalid unit")
+    require(isinstance(unit, str) and 1 <= len(unit.encode("utf-8")) <= 32, "invalid unit")
     result = sample["result"]
     require(isinstance(result, dict), "invalid result")
     kind = result.get("kind")
@@ -96,7 +99,7 @@ def check_capture(capture):
     kind = capture.get("kind")
     if kind == "measured":
         fields(capture, "kind", "epoch", "ns", "uncertainty_ns")
-        label(capture["epoch"])
+        require(capture["epoch"] in EPOCHS, "unknown capture epoch")
         integer(capture["ns"])
         integer(capture["uncertainty_ns"])
     elif kind == "bounded":
@@ -141,6 +144,7 @@ class Schedule:
     def record(self, session_id, line, capture):
         """Register a source line in capture order, returning its immutable key."""
         require(len(self._originals) < MAX_EVENTS, "too many originals")
+        label(session_id)
         require(session_id in self._sessions, "unadmitted session")
         session = self._sessions[session_id]
         sample = parse_line(line)
@@ -157,13 +161,13 @@ class Schedule:
     def _event(self, kind, now_ns, epoch, uncertainty_ns):
         require(len(self._events) < MAX_EVENTS, "too many events")
         integer(now_ns)
-        label(epoch)
+        require(epoch in EPOCHS, "unknown gateway epoch")
         if uncertainty_ns is not None:
             integer(uncertainty_ns)
         return dict(contract="eit-event/1", kind=kind, event_index=len(self._events) + 1,
                     now_ns=now_ns, gateway_epoch=epoch, now_uncertainty_ns=uncertainty_ns)
 
-    def deliver(self, key, ingest_ns, now_ns, *, epoch="sim", uncertainty_ns=0):
+    def deliver(self, key, ingest_ns, now_ns, *, epoch="sim-a", uncertainty_ns=0):
         require(key in self._originals, "unknown original")
         integer(ingest_ns)
         session, sample, capture = self._originals[key]
@@ -172,12 +176,14 @@ class Schedule:
                      ingest_ns=ingest_ns, clock_basis="simulation")
         self._events.append(event)
 
-    def tick(self, now_ns, *, epoch="sim", uncertainty_ns=0):
+    def tick(self, now_ns, *, epoch="sim-a", uncertainty_ns=0):
         self._events.append(self._event("tick", now_ns, epoch, uncertainty_ns))
 
     def jsonl(self):
         require(self._events, "empty schedule")
         rows = [json.dumps(row, separators=(",", ":"), allow_nan=False)
                 for row in (self._manifest, *self._events)]
-        require(all(len(row) <= MAX_LINE for row in rows), "encoded record too long")
+        require(len(rows[0]) <= 16384, "encoded manifest too long")
+        require(all(len(row) <= MAX_LINE for row in rows[1:]), "encoded record too long")
+        require(sum(len(row) + 1 for row in rows) <= 16 * 1024 * 1024, "schedule too large")
         return "\n".join(rows) + "\n"

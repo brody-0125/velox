@@ -45,8 +45,8 @@ the original source, generation, sequence and capture evidence.
 | Decisions | Record input disposition independently of current state. A newer withdrawal consumes its position and clears the prior value. A confirmed newer source session fences all its channels on first routed delivery. Only Fresh exposes a number. |
 | Errors | Reject malformed finite inputs before producing decisions. Pass identified unit faults and future timestamps to the receiver for rejection. Do not fill missing values with zero or silently downgrade to numeric v1. |
 
-The builder admits at most 64 sessions, 4,096 originals, 4,096 scheduled
-events and 4,096 bytes per encoded line. These are test limits. This fixture
+The builder admits at most 32 sessions, 4,096 originals, 4,096 scheduled
+events and 4,096 bytes per event. Only sim-a and sim-b are virtual clock domains. These are test limits. This fixture
 contract leaves default replay, the 64-byte frame and IPC unchanged.
 
 ## Hand-checked expectations

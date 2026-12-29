@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SCRIPTS))
-import embedded_contract as eit
+with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+    import embedded_contract as eit
 
 FIXTURES = SCRIPTS.parent / "tests" / "embedded"
 MS = 1_000_000
@@ -24,7 +24,7 @@ def manifest(profile="wheel-reference"):
 
 
 def measured(ms):
-    return dict(kind="measured", epoch="sim", ns=ms * MS, uncertainty_ns=0)
+    return dict(kind="measured", epoch="sim-a", ns=ms * MS, uncertainty_ns=0)
 
 
 def sample(seq=1, *, channel="front_left", raw=12500, scale=-3):
@@ -163,6 +163,36 @@ class EmbeddedContract(unittest.TestCase):
             key = schedule.record("A", json.dumps(row), measured(i))
             schedule.deliver(key, 0, 0)
         self.assertEqual(len(schedule.jsonl().splitlines()), 4)
+
+    def test_host_clock_and_session_limits(self):
+        schedule = eit.Schedule(manifest())
+        with self.assertRaises(ValueError):
+            schedule.tick(1, epoch="sim")
+        with self.assertRaises(ValueError):
+            schedule.record("A", json.dumps(sample()), dict(measured(0), epoch="other"))
+        schedule.tick(1, epoch="sim-b")
+        sessions = [session(str(i), i) for i in range(1, 33)]
+        eit.Schedule(dict(manifest(), sessions=sessions))
+        with self.assertRaises(ValueError):
+            eit.Schedule(dict(manifest(), sessions=sessions + [session("33", 33)]))
+        with self.assertRaises(ValueError):
+            schedule.record("A", json.dumps(dict(sample(), unit="℃" * 11)), measured(0))
+
+    def test_loss_is_applied_after_capture(self):
+        schedule = eit.Schedule(manifest())
+        for seq in range(1, 5):
+            key = schedule.record("A", json.dumps(sample(seq)), measured(seq))
+            if seq != 2:
+                schedule.deliver(key, seq * MS, seq * MS)
+        rows = list(map(json.loads, schedule.jsonl().splitlines()))[1:]
+        self.assertEqual([r["sample"]["sequence"] for r in rows], [1, 3, 4])
+
+    def test_versions_and_recovery(self):
+        for patch_ in (dict(contract="measurement-replay/2"), dict(registry_version="1.0"),
+                       dict(profile="production"), dict(recovery_samples=0),
+                       dict(recovery_samples=True), dict(extra=1)):
+            with self.subTest(patch=patch_), self.assertRaises(ValueError):
+                eit.Schedule(dict(manifest(), **patch_))
 
     def test_limits(self):
         with patch.object(eit, "MAX_EVENTS", 1):
