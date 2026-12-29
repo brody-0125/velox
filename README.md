@@ -2,15 +2,15 @@
 
 English / [한국어](README.ko.md)
 
-Building my own observability stack for vehicles and edge devices in Rust.
+Velox is a read-only edge observability runtime for vehicles and embedded Linux devices. Written in Rust, it tracks vehicle signal quality, limits resource use, and stores telemetry locally for recovery after interruptions.
 
-Velox is a read-only edge observability runtime. It tracks the quality of vehicle signals and the health of the pipeline that processes them. You can run a synthetic replay on Linux without a vehicle or a telemetry backend.
+Follow the [quick start](#quick-start) to replay synthetic signals on Linux without a vehicle or a telemetry backend.
 
 ## Why Velox?
 
-A speed reading of zero can tell you that a vehicle has stopped. What should a consumer see if the last reading has expired, or if the sensor reports a value outside its range?
+A speed of `0 m/s` can mean the vehicle has stopped. If a sample expires or falls outside the allowed range, reporting zero would hide the problem. Velox preserves the reason in `quality` and returns `null` for the unusable value.
 
-I started Velox to work through questions like these by building the runtime myself. I wanted to see how much data a slow reader misses and what the runtime can retain when storage fills up.
+In a data collection pipeline for a software-defined vehicle (SDV) or an IoT device, processing delays can cause readings to expire. Compare the distribution of time since ingestion in `metrics.json` with the freshness limits in the [signal registry](canonical_model/signals.yaml).
 
 ## Quick start
 
@@ -23,7 +23,7 @@ python3 scripts/verify_replay_outputs.py --example ./replay-output
 cat ./replay-output/sentinel.jsonl
 ```
 
-The [example](examples/replay.jsonl) publishes four observations. Five independent readers process the same sealed snapshot. The verifier compares the frame order in the four JSON Lines files and checks the metrics count. It also checks that the sentinel and VSS adapter suppress unusable values.
+The [example](examples/replay.jsonl) contains four observations. Five readers process the same sealed snapshot in sequence. The verifier compares the frame order in the four JSON Lines files and checks the metrics count. It also checks that the sentinel and the COVESA Vehicle Signal Specification (VSS) adapter suppress unusable values.
 
 | Frame | Input | What to look for in `sentinel.jsonl` |
 | --- | --- | --- |
@@ -32,18 +32,18 @@ The [example](examples/replay.jsonl) publishes four observations. Five independe
 | 3 | Speed of 1,000 m/s | The collector publishes the frame with quality `INVALID`. |
 | 4 | Speed of 8 m/s, marked stale | The reader preserves the `STALE` status. |
 
-Stale and invalid observations have a null value and a null rule score. Check `metrics.json` for the distribution of time since ingestion. The replay uses the local boot clock and sends no telemetry over the network.
+Compare frames 3 and 4 in `sentinel.jsonl`. Both have `null` for `value` and `score`, but `quality` distinguishes `INVALID` from `STALE`. The first two frames can also expire before a reader reaches them. Velox measures freshness from local ingestion time.
 
 ## Design principles
 
 | Principle | How Velox applies it |
 | --- | --- |
 | Read-only observation | The runtime exposes signals without issuing vehicle commands. |
-| Explicit quality | The [registry](canonical_model/signals.yaml) defines signal units, ranges and freshness limits. |
+| Explicit quality | The registry defines signal units, ranges and freshness limits. |
 | Independent readers | Each observer has its own cursor. The optional named ring reports overruns when a reader falls behind. |
-| Resource limits | Wasm rules run with fuel, memory and epoch limits. The spool enforces a storage budget. |
-| Local retention | The spool supports recovery. Transport acceptance alone does not authorize deleting a segment. |
-| Transport independence | The same canonical signal definitions support local diagnostics and a read-only VSS projection. |
+| Resource limits | The WebAssembly (Wasm) host sets fuel, memory and execution time limits for rules. The local spool enforces a storage budget. |
+| Local retention | The spool can recover segments after an interruption. A successful send alone does not trigger deletion. |
+| Transport independence | Diagnostics and the read-only VSS adapter share signal definitions. The [VSS mapping](adapters/vss/canonical_to_vss.yaml) converts speed from m/s to km/h for `Vehicle.Speed`. |
 
 ## Architecture
 
@@ -61,7 +61,12 @@ flowchart TD
   C --> H[Diagnostics]
 ```
 
-The [runtime architecture](docs/architecture.md) also covers the named POSIX ring for concurrent readers. The workspace tests exercise OTLP over HTTP. For native Zenoh-pico loopback, follow the [separate build instructions](docs/validation.md#native-zenoh-pico). The default build works without a native Zenoh-pico installation.
+The default replay runs locally and sends no telemetry over the network. For concurrent readers, see the [named POSIX ring](docs/architecture.md#named-shared-memory).
+
+### Optional transports
+
+- The [metrics exporter](docs/architecture.md#optional-transport-path) sends OpenTelemetry Protocol (OTLP) JSON over HTTP. Local tests cover partial rejection by the receiver.
+- The [native Zenoh-pico build](docs/validation.md#native-zenoh-pico) supports TCP loopback tests with a separate batch format. The default build needs no native Zenoh library.
 
 ## Engineering notes
 

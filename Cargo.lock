@@ -1902,7 +1902,6 @@ dependencies = [
  "sha2 0.10.9",
  "velox-canonical-validate",
  "velox-contracts",
- "velox-metrics-exporter",
  "velox-metrics-ns",
  "velox-os-adapters",
  "velox-ota-audit",

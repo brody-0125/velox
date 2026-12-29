@@ -157,3 +157,9 @@ scripts/verify-offline-vendor.sh ./offline-vendor
 The initial local verification baseline recorded above includes a clean offline restoration with 78 passing workspace tests. The script records a source-file checksum inventory and checks that Cargo.lock remains unchanged. To create an optional local source archive, pass `--archive` after the new output directory. The generated Cargo source-replacement configuration refers to its build location; if the directory moves, adjust that path and verify again.
 
 The [golden-vector test](../tests/diff/run_phase3_diff.py) compares actual Rust outputs against 20 independently declared synthetic expectations. It does not claim equivalence to an unavailable historical Python implementation.
+
+## Compare replay revisions
+
+On Linux, run `python3 scripts/compare_replay.py BASE_CHECKOUT CANDIDATE_CHECKOUT` with two trusted checkouts. Include `[compare-replay]` in a PR body to run the comparison on the next PR build. This opt-in job compares the base with the merge candidate.
+
+Both release builds replay 128 frames on one runner. The timing fixture extends 100 ms TTLs to 60 seconds to isolate scheduling noise. Ordinary tests retain the real boundary. The script checks frame order, values, scores, states and counters, ignoring boot timestamps, ages and histogram buckets. It alternates execution order, discards two warm-up pairs and reports 20 pairs including startup, Wasm compilation and local writes. Inspect median and nearest-rank p95 in milliseconds and the median paired percentage change. Runner noise and filesystem behavior limit how far these observations generalize.
