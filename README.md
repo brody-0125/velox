@@ -87,6 +87,8 @@ See [verification and benchmarks](docs/validation.md), [runtime CI](docs/ci-veri
 
 The [design baseline](docs/design/README.md) links package dependencies and invariants to regression tests. [Architecture decisions](docs/decisions/README.md) explain changes to those boundaries.
 
+Follow [Learning Rust through the Velox design](docs/velox-rust-patterns.md) for 17 examples that connect design decisions to Rust code and regression tests.
+
 Use the [package layout](docs/package-layout.md) to find the Rust module and tests behind a behavior. When updating a guide, keep commands and detailed procedures in English. Update the adjacent Korean companion in the same change and link lengthy procedures to their English sections.
 
 | Task | Guides |
