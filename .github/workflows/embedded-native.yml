@@ -2,6 +2,12 @@ name: Embedded host integration
 on:
   pull_request:
     paths:
+      - 'canonical_model/signals.yaml'
+      - 'crates/runtime/velox-runtime/src/measurement.rs'
+      - 'crates/runtime/velox-runtime/src/measurement/**'
+      - 'crates/runtime/velox-runtime/src/catalog.rs'
+      - 'crates/runtime/velox-runtime/src/subscription.rs'
+      - 'crates/signals/velox-canonical-validate/src/quality.rs'
       - '.github/workflows/embedded-native.yml'
       - 'tests/embedded/**'
       - 'scripts/embedded_contract.py'
@@ -36,3 +42,21 @@ jobs:
           bash tests/embedded/build-native.sh upstream-ariel "$RUNNER_TEMP/velox-eit"
       - name: Exercise native sensor states
         run: python3 tests/embedded/smoke.py "$RUNNER_TEMP/velox-eit"
+
+      - name: Build current Velox receiver
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          CARGO_PROFILE_TEST_DEBUG: '0'
+        run: bash tests/embedded/receiver/build.sh . "$RUNNER_TEMP/receiver"
+      - name: Run two-process fault scenarios
+        timeout-minutes: 5
+        run: |
+          python3 tests/embedded/integration.py "$RUNNER_TEMP/velox-eit" "$RUNNER_TEMP/receiver" "$RUNNER_TEMP/embedded-traces"
+      - name: Preserve synthetic source and decision traces
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: embedded-traces
+          path: ${{ runner.temp }}/embedded-traces
+          if-no-files-found: error
+          retention-days: 14
