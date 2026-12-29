@@ -7,3 +7,7 @@ Run `python3 scripts/verify_replay_outputs.py --example OUTPUT` for the bundled 
 Diagnostics, spool output and sentinel must cover every original sequence. VSS must retain exactly the mapped sequences (101 and 102), including null rows for mapped but ineligible readings. An empty VSS file is valid when nothing maps. Real boot time advances between readers, so later readers can observe expiry. The verifier checks conversions where a source value is known. VSS alone carries no evaluation age.
 
 `verified` means the checked contracts held. Inspect `degraded` and `fallbacks` separately. Fallback suppresses the score even for a valid measurement. Sealed readers cannot report ring loss. Run `python3 -m unittest discover -s scripts/tests -p test_sealed_contract.py` for the projection matrix and negative controls.
+
+## Rule execution
+
+The internal evaluator rounds the canonical value times 1,000 to the nearest integer, with ties away from zero. The signed i32 limit applies after rounding. A conversion failure avoids Wasm. The v1 sentinel still presents this case as INVALID. A host fallback records the fault category, fuel and whether this call changed the module to quarantined. Only successful execution carries a score. The rule decides the sign. A raw threshold and a threshold on rounded milli-units can differ near the boundary.

@@ -9,7 +9,7 @@ use std::{
     path::Path,
 };
 use velox_shm_ipc::TracedCanonicalFrame;
-use velox_wasm_host::{ModuleHealth, PooledWasmHost};
+use velox_wasm_host::PooledWasmHost;
 
 pub mod subscription;
 
@@ -150,6 +150,8 @@ pub struct ReplayRecord {
     pub value: f64,
     pub quality: u8,
 }
+mod replay_rule;
+
 #[derive(Debug, Serialize)]
 pub struct Observation {
     pub canon_signal: String,
@@ -189,20 +191,18 @@ pub fn observe(
         return Ok(obs);
     }
     obs.value = Some(frame.value);
-    // Explicit numeric ABI: milli-units rounded to an i32. This is an
-    // observational score only; no downstream control output exists.
-    let milli = (frame.value * 1000.0).round();
-    if !milli.is_finite() || milli < i32::MIN as f64 || milli > i32::MAX as f64 {
-        obs.quality = "INVALID";
-        obs.value = None;
-        return Ok(obs);
-    }
-    let was_active = host.health == ModuleHealth::Active;
-    let result = host.evaluate_pair(milli as i32, 0);
-    obs.fallback = result.used_host_fallback;
-    obs.newly_quarantined = was_active && host.health == ModuleHealth::Quarantined;
-    if !result.used_host_fallback {
-        obs.score = Some(result.value);
+    match replay_rule::evaluate(host, frame.value) {
+        replay_rule::Execution::Unrepresentable => {
+            obs.quality = "INVALID";
+            obs.value = None;
+        }
+        replay_rule::Execution::Evaluated { score, .. } => obs.score = Some(score),
+        replay_rule::Execution::Fallback {
+            newly_quarantined, ..
+        } => {
+            obs.fallback = true;
+            obs.newly_quarantined = newly_quarantined;
+        }
     }
     Ok(obs)
 }
