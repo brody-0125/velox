@@ -1,0 +1,36 @@
+name: Scored replay interoperability
+on:
+  pull_request:
+    paths:
+      - 'canonical_model/signals.yaml'
+      - 'crates/runtime/velox-runtime/src/measurement.rs'
+      - 'crates/runtime/velox-runtime/src/measurement/**'
+      - 'crates/runtime/velox-runtime/src/catalog.rs'
+      - 'crates/runtime/velox-runtime/src/subscription.rs'
+      - 'crates/signals/velox-canonical-validate/src/quality.rs'
+      - '.github/workflows/scored-replay.yml'
+      - 'crates/runtime/velox-runtime/examples/scored_replay/**'
+      - 'crates/runtime/velox-runtime/src/replay_rule.rs'
+      - 'scripts/check-scored-replay.sh'
+      - 'scripts/check_scored_schedule.py'
+      - 'tests/replay/**'
+      - 'tests/embedded/test_measurement_replay.py'
+      - 'tests/embedded/*.jsonl'
+permissions:
+  contents: read
+concurrency:
+  group: scored-replay-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  receiver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: bash scripts/check-scored-replay.sh . .
