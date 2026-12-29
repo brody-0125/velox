@@ -12,6 +12,7 @@ An architecture decision record (ADR) explains a choice that future maintainers 
 | [0002](0002-measurement.md) | Preserve measurement evidence through finite replay | Accepted for P0 | [Contract](../measurement-replay.md) |
 | [0003](0003-sampling.md) | Share sampling in metrics-ns | Proposed | [Compatibility test](../../crates/observability/velox-metrics-exporter/tests/sampling.rs) |
 | [0004](0004-ingestion-quality.md) | Share numeric ingestion rules | Proposed | [Signal boundary cases](../design/signals.md#boundary-example) |
+| [0005](0005-spool-writer.md) | Run HTTP journal operations on a bounded writer | Proposed | [Writer checks](https://github.com/brody-0125/velox/actions/runs/52477883705) |
 
 ## When to write one
 
