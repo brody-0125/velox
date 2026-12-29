@@ -104,6 +104,9 @@ impl Receiver {
         let sessions = Sessions::new(m.sessions)?;
         let mut channels = BTreeMap::new();
         let catalog = Catalog::from_yaml(yaml)?;
+        if catalog.registry_version != m.registry_version {
+            return Err(io_error("registry version mismatch"));
+        }
         let mut bindings = BTreeMap::new();
         let wheels = [
             ("front_left", 105),

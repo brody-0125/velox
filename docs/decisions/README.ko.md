@@ -9,6 +9,7 @@
 | [0001 패키지 배치](0001-workspace-groups.ko.md) | Accepted, 병합 후 작성 |
 | [0002 측정 근거 보존](0002-measurement.ko.md) | P0 범위 확정 |
 | [0003 표본 선택 책임](0003-sampling.ko.md) | Proposed |
+| [0004 수집 후 품질 판정](0004-ingestion-quality.ko.md) | Proposed |
 
 ## 언제 작성하는가
 

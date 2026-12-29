@@ -63,14 +63,14 @@ class MeasurementReplay(unittest.TestCase):
                  and x.get("executable")]
         cls.binary, = paths
 
-    def execute(self, events, header=None, bad=False, suffix=""):
+    def execute(self, events, header=None, bad=False, suffix="", model=MODEL):
         rows = [manifest() if header is None else header]
         rows += [dict(e, event_index=i) for i, e in enumerate(events, 1)]
         data = "".join(json.dumps(x, allow_nan=False)+"\n" for x in rows)+suffix
         with tempfile.TemporaryDirectory() as tmp:
             schedule = Path(tmp) / "events.jsonl"
             schedule.write_text(data)
-            proc = subprocess.run([self.binary, MODEL, schedule], capture_output=True,
+            proc = subprocess.run([self.binary, model, schedule], capture_output=True,
                                   text=True, timeout=15, cwd=tmp)
         if bad:
             self.assertNotEqual(proc.returncode, 0)
@@ -204,6 +204,37 @@ class MeasurementReplay(unittest.TestCase):
         self.assertIsNone(view(rows[4], FR)["value"])
         self.assertEqual(view(rows[6], FR)["value"], 8)
         self.assertIsNone(view(rows[6], FR, 8)["value"])
+
+    def test_wheel_reference_uses_registry_limits_in_capture_time(self):
+        # Change only signal 105. Other wheels must retain their own policy.
+        before, after = MODEL.read_text().split("signal_id: 105", 1)
+        after = after.replace("valid_range: [0.0, 100.0]", "valid_range: [8.0, 12.5]", 1)
+        after = after.replace("default_ttl_ms: 100", "default_ttl_ms: 50", 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / "limits.yaml"
+            model.write_text(before + "signal_id: 105" + after)
+            events = [
+                deliver(1, 0, channel=FR, raw=13000),
+                deliver(1, 0, channel=FL, raw=7999),
+                deliver(2, MS, channel=FL, raw=8000),
+                deliver(3, 2*MS, channel=FL, raw=12501),
+                deliver(4, 12*MS, channel=FL, raw=12500, capture=measured(2*MS)),
+                tick(52*MS), tick(52*MS+1),
+            ]
+            rows = self.execute(events, manifest("wheel-reference", 1), model=model)
+        self.assertEqual([view(r, FL)["value"] for r in rows],
+                         [None, None, 8, None, 12.5, 12.5, None])
+        self.assertEqual(view(rows[-1], FL)["reason"], "expired")
+        self.assertEqual(view(rows[-1], FR)["value"], 13)
+
+    def test_registry_drift_rejects_both_profiles_before_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / "drift.yaml"
+            model.write_text(MODEL.read_text().replace('signal_registry_version: "1.1"',
+                                                       'signal_registry_version: "1.2"'))
+            for profile, channel in [("wheel-reference", FL), ("native-gnss-fixture", GNSS)]:
+                self.execute([deliver(1, 0, channel=channel)], manifest(profile, 1),
+                             bad=True, model=model)
 
     def test_e22_no_partial_output_or_implicit_fallback(self):
         self.execute([], bad=True)

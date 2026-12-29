@@ -13,6 +13,10 @@ A consumer needs to distinguish a stopped vehicle from a missing speed measureme
 3. The [VSS adapter](../../crates/signals/velox-vss-adapter/src/lib.rs) reads frames through shared IPC, consults the host boot clock and applies the [overlay](../../adapters/vss/canonical_to_vss.yaml). Conversion is one-way. Changing a VSS path does not allocate another numeric ID.
 4. A separate [contract validator](../../crates/signals/velox-contracts/src/lib.rs) checks event fields for the [delivery path](delivery.md). It does not decode replay records. The guard checks payload integrity and offload eligibility.
 
+## Shared ingestion rules
+
+Both readers load [SignalLimits](../../crates/signals/velox-canonical-validate/src/quality.rs) from each relevant definition. The runtime checks every signal. VSS looks up mapped entries only. After frame validation and lookup, each reader supplies its own read time. The evaluator rejects clock regression, gives invalid data precedence over expiry and returns the ingestion age. The adapter can still reject an unrepresentable conversion. [ADR 0004](../decisions/0004-ingestion-quality.md) explains the boundary.
+
 ## Boundary example
 
 The [registry](../../canonical_model/signals.yaml) defines speed 101 in m/s with an inclusive range of 0–100 and an ingestion TTL of 100 ms. For an initially eligible sample without clock regression, the following outcomes apply before any unit conversion.

@@ -29,6 +29,11 @@ The input is independent of v1 replay, typed v2 fixtures and SHM.
    Apply the error's own decimal scale. A temporarily unavailable, disabled
    or invalid sample carries no numeric value. EOF and silence have no sample.
 
+Both profiles require the loaded registry version to match the manifest.
+Each wheel takes its inclusive range and TTL from the same validated
+`SignalLimits` used by v1. The receiver compares the TTL with the upper
+capture-age bound. The v1 reader still compares it with ingestion age.
+
 ## Decisions and time
 
 Only fixture authority and a simulated clock are accepted. Capture is
