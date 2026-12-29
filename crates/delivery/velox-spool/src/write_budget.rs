@@ -126,14 +126,17 @@ pub(super) enum Scan {
     Stage { with_budget: bool },
 }
 
-fn counted_len(meta:fs::Metadata, private:bool)->io::Result<u64>{
+fn counted_len(meta: fs::Metadata, private: bool) -> io::Result<u64> {
     if private {
         return Ok(checked_metadata(meta)?.len());
     }
     // Temporary files count toward the byte budget even when they could
     // never be published. They still have to be regular files.
     if !meta.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid pending spool entry"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid pending spool entry",
+        ));
     }
     Ok(meta.len())
 }
@@ -153,12 +156,12 @@ pub(super) fn scan_usage(dir: &Path, class: SpoolClass, mode: Scan) -> io::Resul
         let raw = entry.file_name();
         let name = raw.as_encoded_bytes();
         if name.starts_with(journal.as_bytes()) {
-            let len = counted_len(entry.metadata()?,matches!(mode, Scan::Stage{..}))?;
+            let len = counted_len(entry.metadata()?, matches!(mode, Scan::Stage { .. }))?;
             usage.slots += 1;
             usage.journal = checked_sum(usage.journal, len)?;
         } else if include_budget {
             if name.starts_with(segment.as_bytes()) || name.starts_with(pending.as_bytes()) {
-                let len = counted_len(entry.metadata()?,name.starts_with(segment.as_bytes()))?;
+                let len = counted_len(entry.metadata()?, name.starts_with(segment.as_bytes()))?;
                 usage.resident = checked_sum(usage.resident, len)?;
             } else if name.starts_with(b".pending-")
                 && !SpoolClass::ALL

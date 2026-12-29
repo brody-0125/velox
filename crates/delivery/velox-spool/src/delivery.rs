@@ -165,7 +165,13 @@ impl PersistentTelemetryQueue {
                 Err(e) => return Err(e),
             }
         }
-        let usage = write_budget::scan_usage(&dir, class, write_budget::Scan::Stage{with_budget:self.budget.is_some()})?;
+        let usage = write_budget::scan_usage(
+            &dir,
+            class,
+            write_budget::Scan::Stage {
+                with_budget: self.budget.is_some(),
+            },
+        )?;
         let total = usage
             .journal
             .checked_add(bytes.len() as u64)

@@ -11,7 +11,7 @@ for version in base p0 p1; do
   cargo fmt -p velox-spool -p velox-metrics-exporter
   sha256sum "$e"/src/http_sink.rs "$s"/src/{lib,delivery,write_budget}.rs
   cargo clean --release -p velox-metrics-exporter -p velox-spool
-  cargo test --release --locked -p velox-metrics-exporter -p velox-spool -- --nocapture
+  cargo test -q --release --locked -p velox-metrics-exporter -p velox-spool -- --nocapture
   bin=$(cargo test --release --locked -p velox-spool --test delivery --no-run --message-format=json | python3 -c 'import sys,json;print(next(i["executable"] for l in sys.stdin if (i:=json.loads(l)).get("executable")))')
   root=$(mktemp -d)
   sudo unshare --mount --propagation private -- bash -euc '
@@ -23,11 +23,11 @@ for version in base p0 p1; do
   sed -i 's/tokio.workspace = true/tokio = { workspace = true, features = ["sync"] }/' "$e"/Cargo.toml
   # Configure only the harness. No replacement of the code under test.
   if [[ $version == base ]]; then
-    cp lab/spool/load.rs "$e"/examples/spool_load.rs
+    sed -e 's/cfg(not(writer))/cfg(all())/g' -e 's/cfg(writer)/cfg(any())/g' lab/spool/load.rs > "$e"/examples/spool_load.rs
   else
     sed -e 's/cfg(not(writer))/cfg(any())/g' -e 's/cfg(writer)/cfg(all())/g' lab/spool/load.rs > "$e"/examples/spool_load.rs
   fi
-  cargo build --locked --release -p velox-metrics-exporter --example spool_load
+  cargo build -q --locked --release -p velox-metrics-exporter --example spool_load
   cp target/release/examples/spool_load "bench-$version"
   rm "$e"/examples/spool_load.rs
 done

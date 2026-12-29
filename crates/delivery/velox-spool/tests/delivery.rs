@@ -303,7 +303,7 @@ fn counted_admission_includes_pending_segments_and_external_changes() {
     use std::os::unix::fs::OpenOptionsExt;
     let rig = Rig::new();
     let mut q = rig.queue();
-    let out = [json!({"key":"s","event":0})];
+    let out = [json!({"key":"s","event":{"seq":0}})];
     q.stage_http(MediumWindow, &out, b"url", b"body")
         .unwrap()
         .unwrap();
@@ -330,7 +330,7 @@ fn counted_admission_includes_pending_segments_and_external_changes() {
     add("medium_window.ndjson.000");
     add(".pending-medium_window.ndjson.test");
     add(".pending-security_audit.ndjson.other");
-    let next = [json!({"key":"s","event":1})];
+    let next = [json!({"key":"s","event":{"seq":1}})];
     assert!(
         matches!(q.stage_http(MediumWindow,&next,b"url",b"body"),Err(e) if e.kind()==io::ErrorKind::StorageFull)
     );
@@ -362,7 +362,7 @@ fn admission_rechecks_links_permissions_and_unknown_pending_files() {
         .unwrap();
     let record = q.delivery_ledger(MediumWindow).unwrap().pop().unwrap();
     let dir = rig.0.join("store");
-    let next = [json!({"key":"s","event":20})];
+    let next = [json!({"key":"s","event":{"seq":20}})];
     let reject =
         |q: &mut Queue| assert!(q.stage_http(MediumWindow, &next, b"url", b"wire").is_err());
     let tmp = dir.join(".pending-unknown");
@@ -381,4 +381,7 @@ fn admission_rechecks_links_permissions_and_unknown_pending_files() {
     fs::set_permissions(&record.path, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(rig.queue().delivery_ledger(MediumWindow).unwrap(), [record]);
     assert!(!rig.0.join("volatile").exists());
+    q.stage_http(MediumWindow, &next, b"url", b"wire")
+        .unwrap()
+        .unwrap();
 }
