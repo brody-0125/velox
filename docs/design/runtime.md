@@ -8,6 +8,10 @@ English / [한국어](runtime.ko.md)
 
 The [CLI](../../crates/runtime/velox-runtime/src/cli.rs) validates the complete finite input before publishing. It rejects a zero boot nonce and limits input to 16 MiB. That input limit does not bound the total memory needed for parsed records, frames and Wasmtime.
 
+The [observer loop](../../crates/runtime/velox-runtime/src/cli/observer.rs) reports readiness only after attachment. A busy or empty ring does not reset the idle timer. Metrics emits one final summary while each other runtime role flushes one line per frame.
+
+The sentinel evaluates each frame once in `observe` and serializes its scored observation directly. The other runtime readers use `Catalog::local_record`. Preserve the distinct JSON fields (`quality` for the sentinel and `signal_quality` for diagnostics) and the order of quarantine reporting, audit writes and output.
+
 ```mermaid
 flowchart TD
     A[Validated input] --> B{Invocation}
@@ -38,6 +42,8 @@ The runtime supplies eligible observations to the [pooled Wasm host](../../crate
 
 When the host quarantines a rule, the sentinel withholds its score. Other readers can continue processing frames. A failed child process instead stops the sealed supervisor. [Lifecycle readiness](../observer-lifecycle.md) describes process dependencies. [Subscription freshness](../subscription-freshness.md) separately describes a source and signal.
 
+[Finite providers](../signal-providers.md) share batch preparation across both v1 publishers. The separate measurement API preserves source positions and timing evidence.
+
 ## Invariants
 
 | ID | Behavior to preserve | Regression test |
@@ -48,3 +54,13 @@ When the host quarantines a rule, the sentinel withholds its score. Other reader
 | RUN-04 | A failed reload preserves the active instance. | [`normal_pooled_and_failed_reload_preserves_instance`](../../crates/runtime/velox-wasm-host/src/pooled_host.rs) |
 | RUN-05 | A trapped, quarantined sentinel emits no usable score and leaves the other consumer operational. | [`trap_quarantine_never_emits_score_and_other_consumer_continues`](../../crates/runtime/velox-runtime/tests/offline_runtime.rs) |
 | RUN-06 | A missing required ring prevents readiness. | [`missing_required_ring_fails_without_reporting_ready`](../../crates/runtime/velox-runtime/tests/lifecycle_cli.rs) |
+
+## Finite measurement replay
+
+[ADR 0002](../decisions/0002-measurement.md) isolates the
+[host receiver](../measurement-replay.md) from the default replay.
+
+| ID | Behavior | Regression |
+| --- | --- | --- |
+| RUN-07 | Withdrawals consume their position and revoke the candidate until recovery. | [Shared withdrawal](../../crates/runtime/velox-runtime/tests/measurement_replay.rs) |
+| RUN-08 | A source restart fences silent siblings. A duplicate never extends the TTL. | [E17 and E18](../../tests/embedded/test_measurement_replay.py) |

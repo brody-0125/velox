@@ -2,6 +2,12 @@ name: Embedded receiver
 on:
   pull_request:
     paths:
+      - 'canonical_model/signals.yaml'
+      - 'crates/runtime/velox-runtime/src/measurement.rs'
+      - 'crates/runtime/velox-runtime/src/measurement/**'
+      - 'crates/runtime/velox-runtime/src/catalog.rs'
+      - 'crates/runtime/velox-runtime/src/subscription.rs'
+      - 'crates/signals/velox-canonical-validate/src/quality.rs'
       - '.github/workflows/embedded-receiver.yml'
       - 'tests/embedded/receiver/**'
       - 'tests/embedded/*.jsonl'
@@ -22,14 +28,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: ff299e45605dbe08153217abd6a33eb042ef3112
-          path: measurement
-          persist-credentials: false
-      - name: Build pinned Velox test receiver
+      - name: Build current Velox test receiver
         run: |
           rustup toolchain install 1.100.1 --profile minimal
-          bash tests/embedded/receiver/build.sh measurement "$RUNNER_TEMP/receiver"
+          bash tests/embedded/receiver/build.sh . "$RUNNER_TEMP/receiver"
       - name: Compare persistent receiver with finite replay
         run: python3 tests/embedded/receiver/host.py "$RUNNER_TEMP/receiver"

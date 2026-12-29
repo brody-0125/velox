@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-repo=${1:?pass the pinned Velox measurement checkout}
+repo=${1:?pass the Velox checkout}
 out=${2:?pass a new output path}
-sha=ff299e45605dbe08153217abd6a33eb042ef3112
-test "$(git -C "$repo" rev-parse HEAD)" = "$sha"
+sha=$(git -C "$repo" rev-parse HEAD)
+echo "Testing Velox receiver at $sha"
 test ! -e "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

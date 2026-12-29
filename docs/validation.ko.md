@@ -24,3 +24,11 @@ python3 -m unittest discover -s scripts/tests -v
 - [빌드별 명령](validation.md#reproduce-the-tests)
 - [최초 측정](validation.md#microbenchmark)
 - [압축 결과](validation.md#zstd-dictionary-experiment)
+
+## 재생 성능 비교
+
+Linux에서 신뢰하는 두 체크아웃을 준비하고 `python3 scripts/compare_replay.py BASE_CHECKOUT CANDIDATE_CHECKOUT`을 실행합니다. PR 본문에 `[compare-replay]`를 넣으면 다음 PR 빌드에서 기준과 병합 후보를 비교합니다.
+
+한 러너에서 릴리스 빌드 두 개로 128개 프레임을 재생합니다. 측정용 입력에서만 100 ms TTL을 60초로 늘립니다. 부팅 시각과 경과 시간, 히스토그램 구간을 제외하고 순서, 값, 점수, 상태와 집계 결과를 대조합니다. 실행 순서를 번갈아 바꾸며 두 쌍을 예열한 뒤 20쌍의 중앙값, p95와 쌍별 변화율의 중앙값을 확인합니다. 시간에는 프로세스 시작, Wasm 컴파일과 로컬 쓰기가 포함됩니다. 디스크와 러너 부하에 따라 결과가 달라질 수 있습니다.
+
+여러 PR을 순서대로 적용할 때는 `[compare-design-baseline]`도 넣어 [설계 기준 시점](design/README.ko.md)과 누적 결과를 비교합니다. 로컬에서는 해당 체크아웃을 세 번째 인수로 지정합니다. 같은 후보 바이너리를 사용해 실행 시간을 새로 측정합니다.
