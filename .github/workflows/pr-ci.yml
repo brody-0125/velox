@@ -98,6 +98,10 @@ jobs:
         run: scripts/run-local-replay.sh "$RUNNER_TEMP/velox-runtime"
       - name: Verify local replay outputs
         run: python3 scripts/verify_replay_outputs.py --example "$RUNNER_TEMP/velox-runtime"
+      - name: Lint AOT-only runtime and host
+        run: |
+          cargo clippy --locked --offline -p velox-runtime --no-default-features --features aot --lib --bins -- -D warnings
+          cargo clippy --locked --offline -p velox-wasm-host --no-default-features --features aot --lib -- -D warnings
       - name: AOT-only process evidence
         run: |
           cargo run --locked --offline -p velox-runtime --example build_replay_aot -- "$RUNNER_TEMP/velox-aot"
@@ -128,17 +132,18 @@ jobs:
         with:
           persist-credentials: false
       - name: Install pinned Rust
-        run: rustup toolchain install 1.100.1 --profile minimal
+        run: rustup toolchain install 1.100.1 --profile minimal --component clippy
       - name: Verify and record checkout provenance
         run: python3 .github/scripts/verify_ci_checkout.py
       - name: Fetch locked Rust dependencies
         run: cargo fetch --locked
       - name: Build pinned Zenoh Pico
         run: scripts/build-zenoh-pico.sh "$RUNNER_TEMP/zenoh"
-      - name: Native loopback
+      - name: Lint the FFI build and run the native loopback
         run: |
           export ZENOH_PICO_INCLUDE_DIR="$RUNNER_TEMP/zenoh/install/include"
           export ZENOH_PICO_LIB_DIR="$RUNNER_TEMP/zenoh/install/lib"
+          cargo clippy --locked --offline -p velox-zenoh-sys --features ffi --all-targets -- -D warnings
           cargo test --locked --offline -p velox-zenoh-sys --features ffi -- --test-threads=1
 
   collector-recovery:
