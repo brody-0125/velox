@@ -1,0 +1,28 @@
+name: Spool I/O comparison
+on:
+  push:
+    branches: [bench/spool-writer-a7e6813]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Report environment
+        run: |
+          rustc -Vv
+          uname -a
+          nproc
+          lscpu | grep 'Model name'
+          df -T . /tmp /dev/shm
+          cat /sys/fs/cgroup/{memory.max,cpu.max} || true
+      - name: Verify release baseline
+        run: cargo test --release --locked -p velox-metrics-exporter -p velox-spool --lib
