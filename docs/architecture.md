@@ -44,8 +44,8 @@ See [direct dependencies](design/README.md#direct-package-dependencies) for Carg
 | [`velox-os-adapters`](package-layout.md#velox-os-adapters) | Linux boot clock and injectable operating-system observations |
 | [`velox-spool`](package-layout.md#velox-spool) | Bounded segmented persistence, fallback and recovery |
 | [`velox-bridge`](package-layout.md#velox-bridge) | Guarded events, batching and Zstd dictionary compression |
-| [`velox-metrics-ns`](package-layout.md#velox-metrics-ns) | Atomic histograms, trace context and trace ring |
-| [`velox-metrics-exporter`](package-layout.md#velox-metrics-exporter) | Sampling, OTLP JSON and resilient HTTP sink |
+| [`velox-metrics-ns`](package-layout.md#velox-metrics-ns) | Atomic histograms, trace context, sampling and trace ring |
+| [`velox-metrics-exporter`](package-layout.md#velox-metrics-exporter) | Export pipeline, OTLP JSON and resilient HTTP sink |
 | [`velox-shm-ipc`](package-layout.md#velox-shm-ipc) | In-process and Linux POSIX SPSC/SPMR rings |
 | [`velox-wasm-host`](package-layout.md#velox-wasm-host) | Bounded Wasmtime execution and verified native artifact loading |
 | [`velox-ota-audit`](package-layout.md#velox-ota-audit) | Offline signature, digest, compatibility and replay checks |

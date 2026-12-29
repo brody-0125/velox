@@ -117,6 +117,12 @@ fn actual_collector_and_independent_observers() {
         &[Path::new("wasm"), &wasm],
     );
     assert_eq!(sentinel.len(), 4);
+    for (index, row) in sentinel.iter().enumerate() {
+        assert_eq!(row["frame_seq"], index + 1);
+        assert!(row.get("quality").is_some());
+        assert!(row.get("signal_quality").is_none());
+        assert_eq!(row["time_trusted"], false);
+    }
     assert_eq!(sentinel[0]["score"], 10000);
     assert_eq!(sentinel[1]["score"], 250);
     assert_eq!(sentinel[2]["quality"], "INVALID");
@@ -131,6 +137,8 @@ fn actual_collector_and_independent_observers() {
     let diag = f.consumer(env!("CARGO_BIN_EXE_local_diag_cli"), &[]);
     assert_eq!(diag.len(), 4);
     assert_eq!(diag[3]["frame_seq"], 4);
+    assert_eq!(diag[2]["signal_quality"], "INVALID");
+    assert!(diag[2].get("score").is_none());
     let metrics = f.consumer(env!("CARGO_BIN_EXE_metrics_exporter"), &[]);
     assert_eq!(metrics[0]["histogram"]["count"], 4);
     assert_eq!(metrics[0]["remote_exported"], false);
