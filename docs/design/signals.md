@@ -36,7 +36,7 @@ Invalidity takes precedence over expiration. Ingestion age alone cannot bound se
 
 | ID | Behavior to preserve | Regression test |
 | --- | --- | --- |
-| SIG-01 | Duplicate signal definitions or invalid ranges fail registry validation. | [`rejects_duplicate_and_invalid_range`](../../crates/signals/velox-canonical-validate/src/lib.rs) |
+| SIG-01 | The registry rejects duplicate signal names and ranges with equal or reversed endpoints. If both errors occur, it reports each once. | [`rejects_duplicate_name_alone`](../../crates/signals/velox-canonical-validate/src/lib.rs), [`rejects_equal_or_reversed_range`](../../crates/signals/velox-canonical-validate/src/lib.rs), [`rejects_duplicate_and_invalid_range`](../../crates/signals/velox-canonical-validate/src/lib.rs) |
 | SIG-02 | Reject a malformed record before publishing any valid prefix. | [`replay_rejects_null_and_missing_without_publishing_the_valid_prefix`](../../crates/runtime/velox-runtime/tests/wheel_speed_replay.rs) |
 | SIG-03 | Keep range endpoints and the TTL boundary inclusive. | [`replay_age_and_range_limits_are_inclusive`](../../crates/runtime/velox-runtime/tests/wheel_speed_replay.rs) |
 | SIG-04 | A stale, invalid or future frame cannot project as a valid reading. | [`stale_invalid_and_future_never_project_as_ok`](../../crates/signals/velox-vss-adapter/src/lib.rs) |
