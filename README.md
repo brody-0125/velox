@@ -78,6 +78,8 @@ See [verification and benchmarks](docs/validation.md), [runtime CI](docs/ci-veri
 
 ## Documentation
 
+Use the [package layout](docs/package-layout.md) to find the Rust module and tests behind a behavior.
+
 - **Signals** — [Observation contracts](docs/contracts.md), [SDV profile](docs/sdv-observation-profile.md), [typed fixtures](docs/typed-observation-contract.md) and [IDL trade-offs](docs/observation-idl-review.md)
 - **Vehicle configurations** — [Blueprint catalog](docs/vehicle-blueprint.md), [diagrams](docs/vehicle-blueprint-renderer.md), [revision comparison](docs/vehicle-blueprint-diff.md) and [evidence](docs/vehicle-blueprint-evidence.md)
 - **Operations** — [Local deployment](docs/deployment.md), [Linux process boundaries](docs/software-boundaries.md), [guarded egress](docs/guarded-egress.md) and [time and retention](docs/time-retention.md)
