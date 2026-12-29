@@ -7,6 +7,7 @@ use std::{
     net::TcpListener,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use velox_metrics_exporter::http_sink::SpoolWriter;
 use velox_metrics_exporter::{
     ExportOutcome, OtlpExportPipeline, ResilientOtlpHttpSink, SinkError, SinkReceipt,
     SpanObservation, SpanSampleInput,
@@ -31,7 +32,11 @@ async fn main() {
         &identity,
     )
     .unwrap();
-    let mut spool = PersistentTelemetryQueue::new("primary", "fallback");
+    let spool = SpoolWriter::start(
+        PersistentTelemetryQueue::new("primary", "fallback"),
+        SpoolWriter::DEFAULT_CAPACITY,
+    )
+    .unwrap();
     let dict = b"telemetry resourceSpans spanId traceId startTimeUnixNano";
     let hash = format!("{:x}", Sha256::digest(dict));
     let mut pipeline = OtlpExportPipeline::new(10000, 16384, 500, dict, 8, &hash, 1).unwrap();
@@ -68,7 +73,7 @@ async fn main() {
         {
             out @ ExportOutcome::LocalOnly(_) => {
                 assert_eq!(
-                    sink.send(out, &mut spool).await.unwrap(),
+                    spool.send(&sink, out).await.unwrap(),
                     SinkReceipt::LocallyPersisted
                 );
                 local = true;
@@ -86,10 +91,11 @@ async fn main() {
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
         let sent = if mode.as_deref() == Some("recheck") {
-            sink.send_with_time_recheck(batch, &mut spool, clock.as_ref().unwrap())
+            spool
+                .send_with_time_recheck(&sink, batch, clock.as_ref().unwrap())
                 .await
         } else {
-            sink.send_with_time(batch, &mut spool, clock.as_ref()).await
+            spool.send_with_time(&sink, batch, clock.as_ref()).await
         };
         match sent {
             Ok(SinkReceipt::AcceptedByHttpEndpoint) => "accepted",
@@ -104,5 +110,7 @@ async fn main() {
             _ => panic!("unexpected HTTP outcome"),
         }
     };
+    eprintln!("spool_writer={}", json!(spool.metrics()));
+    spool.shutdown().await.unwrap();
     println!("{}", json!({"result":result,"evidence":clock}));
 }
