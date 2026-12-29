@@ -31,6 +31,8 @@ and [wheel speed replay](local-wheel-signal-catalog.md) for examples.
 
 ## Workspace modules
 
+See [direct dependencies](design/README.md#direct-package-dependencies) for Cargo relationships and the [decision log](decisions/README.md) for changes to the workspace structure.
+
 | Package | Responsibility |
 |---|---|
 | [`velox-canonical-validate`](package-layout.md#velox-canonical-validate) | Canonical validation, stable signal IDs and artifact export |

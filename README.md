@@ -78,6 +78,8 @@ See [verification and benchmarks](docs/validation.md), [runtime CI](docs/ci-veri
 
 ## Documentation
 
+The [design baseline](docs/design/README.md) links package dependencies and invariants to regression tests. [Architecture decisions](docs/decisions/README.md) explain changes to those boundaries.
+
 Use the [package layout](docs/package-layout.md) to find the Rust module and tests behind a behavior.
 
 - **Signals** — [Observation contracts](docs/contracts.md), [SDV profile](docs/sdv-observation-profile.md), [typed fixtures](docs/typed-observation-contract.md) and [IDL trade-offs](docs/observation-idl-review.md)

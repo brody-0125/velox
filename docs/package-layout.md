@@ -40,6 +40,8 @@ Introduce a separate package when consumers need a distinct dependency set, feat
 
 ## Signals
 
+[Design and regression checks](design/signals.md)
+
 ### velox-canonical-validate
 
 [`lib.rs`](../crates/signals/velox-canonical-validate/src/lib.rs) validates signal definitions and generates deterministic artifacts. [`yaml.rs`](../crates/signals/velox-canonical-validate/src/yaml.rs) bounds YAML input and handles parsing. [`bin/canonical_validate.rs`](../crates/signals/velox-canonical-validate/src/bin/canonical_validate.rs) exposes the validator as a command.
@@ -55,6 +57,8 @@ Start with [signals.yaml](../canonical_model/signals.yaml) for ranges and units.
 [`lib.rs`](../crates/signals/velox-vss-adapter/src/lib.rs) applies the VSS overlay, including scale and offset, to validated frames. [`bin/vss_adapter.rs`](../crates/signals/velox-vss-adapter/src/bin/vss_adapter.rs) reads frames and writes the local projection. Check [`tests/local_projection.rs`](../crates/signals/velox-vss-adapter/tests/local_projection.rs) when changing mappings. A projection does not create a new canonical signal.
 
 ## Runtime
+
+[Design and regression checks](design/runtime.md)
 
 ### velox-runtime
 
@@ -87,6 +91,8 @@ Use [`tests/sealed_process.rs`](../crates/runtime/velox-shm-ipc/tests/sealed_pro
 
 ## Observability
 
+[Design and regression checks](design/observability.md)
+
 ### velox-metrics-ns
 
 [`lib.rs`](../crates/observability/velox-metrics-ns/src/lib.rs) exports the metric and tracing primitives. [`histogram.rs`](../crates/observability/velox-metrics-ns/src/histogram.rs) records latency distributions. [`observability.rs`](../crates/observability/velox-metrics-ns/src/observability.rs) provides fault counters and a compact histogram. [`otel_ctx.rs`](../crates/observability/velox-metrics-ns/src/otel_ctx.rs) carries trace context and [`trace_ring.rs`](../crates/observability/velox-metrics-ns/src/trace_ring.rs) buffers trace events. The shared IPC frame uses trace context without taking on HTTP delivery.
@@ -98,6 +104,8 @@ Use [`tests/sealed_process.rs`](../crates/runtime/velox-shm-ipc/tests/sealed_pro
 The runtime imports sampling types from this package even during offline replay. That dependency does not enable network export. Check [`http_sink/tests/preflight.rs`](../crates/observability/velox-metrics-exporter/src/http_sink/tests/preflight.rs) and the [retention probe](../crates/observability/velox-metrics-exporter/examples/retention_probe.rs) for transport changes.
 
 ## Delivery
+
+[Design and regression checks](design/delivery.md)
 
 ### velox-bridge
 
@@ -116,6 +124,8 @@ The runtime imports sampling types from this package even during offline replay.
 [`lib.rs`](../crates/delivery/velox-zenoh-sys/src/lib.rs) exposes the session API, validates configuration, decodes batches and implements the bridge sink. The `ffi` feature activates [build.rs](../crates/delivery/velox-zenoh-sys/build.rs) and the [C shim](../crates/delivery/velox-zenoh-sys/csrc/zenoh_shim.c). Follow the [native setup](validation.md#native-zenoh-pico) before running [`tests/native_loopback.rs`](../crates/delivery/velox-zenoh-sys/tests/native_loopback.rs). A default build does not exercise the native library.
 
 ## Platform
+
+[Design and regression checks](design/platform.md)
 
 ### velox-os-adapters
 
