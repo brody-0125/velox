@@ -11,6 +11,7 @@ use std::{
 use velox_shm_ipc::TracedCanonicalFrame;
 use velox_wasm_host::{ModuleHealth, PooledWasmHost};
 
+mod measurement;
 mod provider;
 pub mod subscription;
 
