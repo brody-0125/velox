@@ -10,6 +10,9 @@ test ! -e "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git -C "$repo" archive "$sha" | tar -x -C "$work"
+# Cargo resolves every workspace member. Only the thermometer example needs
+# the external STM32 LCD driver, which the native sender never uses.
+sed -i 's|^exclude = \[|exclude = ["examples/thermometer", |' "$work/Cargo.toml"
 cp -R "$here/ariel-native" "$work/examples/velox-eit"
 printf "\n  - velox-eit\n" >> "$work/examples/laze.yml"
 (cd "$work" && laze build -C examples/velox-eit -b native)

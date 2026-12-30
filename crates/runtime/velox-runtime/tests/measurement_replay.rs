@@ -67,3 +67,35 @@ fn invalid_suffix_returns_no_trace() {
     data.extend_from_slice(b"{");
     assert!(measurement_replay(YAML, &data).is_err());
 }
+
+#[test]
+fn additional_wheel_sessions_preserve_the_active_trace() {
+    let input = include_str!("../../../../examples/measurement-replay.jsonl");
+    let expected = measurement_replay(YAML, input.as_bytes()).unwrap();
+    let (header, events) = input.split_once('\n').unwrap();
+    let mut manifest: Value = serde_json::from_str(header).unwrap();
+    for generation in 2..=32 {
+        let mut session = manifest["sessions"][0].clone();
+        session["session_id"] = format!("S{generation:02}").into();
+        session["generation"] = generation.into();
+        manifest["sessions"].as_array_mut().unwrap().push(session);
+        if matches!(generation, 8 | 32) {
+            let replay = format!("{manifest}\n{events}");
+            assert_eq!(
+                measurement_replay(YAML, replay.as_bytes()).unwrap(),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_sessions_take_precedence_over_invalid_yaml() {
+    let input = include_str!("../../../../examples/measurement-replay.jsonl");
+    let (header, events) = input.split_once('\n').unwrap();
+    let mut manifest: Value = serde_json::from_str(header).unwrap();
+    manifest["sessions"] = serde_json::json!([]);
+    let replay = format!("{manifest}\n{events}");
+    let error = measurement_replay("[", replay.as_bytes()).unwrap_err();
+    assert_eq!(error.to_string(), r#""invalid session count""#);
+}
