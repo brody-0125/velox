@@ -119,8 +119,27 @@ impl BoundSource {
         generation: u64,
         bindings: &[Binding<'_>],
     ) -> Result<Self, BindError> {
-        let doc = velox_canonical_validate::validate_yaml(registry_yaml)
+        let registry = crate::catalog::ValidatedRegistry::parse(registry_yaml)
             .map_err(|_| BindError::Registry)?;
+        Self::from_registry(
+            &registry,
+            registry_version,
+            contract,
+            source_id,
+            generation,
+            bindings,
+        )
+    }
+
+    fn from_registry(
+        registry: &crate::catalog::ValidatedRegistry,
+        registry_version: &str,
+        contract: &str,
+        source_id: u64,
+        generation: u64,
+        bindings: &[Binding<'_>],
+    ) -> Result<Self, BindError> {
+        let doc = registry.document();
         if doc["signal_registry_version"].as_str() != Some(registry_version)
             || contract != "eit-source/1"
         {

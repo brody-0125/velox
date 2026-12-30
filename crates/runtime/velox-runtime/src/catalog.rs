@@ -10,6 +10,19 @@ struct Signal {
     name: String,
     limits: SignalLimits,
 }
+/// A registry that passed canonical validation. Borrow only during initialization.
+pub(crate) struct ValidatedRegistry(Value);
+
+impl ValidatedRegistry {
+    pub(crate) fn parse(yaml: &str) -> Result<Self, Vec<velox_canonical_validate::CanonicalError>> {
+        velox_canonical_validate::validate_yaml(yaml).map(Self)
+    }
+
+    pub(crate) fn document(&self) -> &Value {
+        &self.0
+    }
+}
+
 pub struct Catalog {
     signals: BTreeMap<u32, Signal>,
     pub(super) registry_version: String,
@@ -19,7 +32,11 @@ impl Catalog {
         Self::from_yaml(&velox_canonical_validate::read_config_yaml(path)?)
     }
     pub fn from_yaml(yaml: &str) -> io::Result<Self> {
-        let doc = velox_canonical_validate::validate_yaml(yaml).map_err(io_error)?;
+        Self::from_registry(&ValidatedRegistry::parse(yaml).map_err(io_error)?)
+    }
+
+    pub(crate) fn from_registry(registry: &ValidatedRegistry) -> io::Result<Self> {
+        let doc = registry.document();
         let registry_version = doc["signal_registry_version"]
             .as_str()
             .filter(|v| !v.is_empty())

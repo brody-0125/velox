@@ -103,7 +103,8 @@ impl Receiver {
         }
         let sessions = Sessions::new(m.sessions)?;
         let mut channels = BTreeMap::new();
-        let catalog = Catalog::from_yaml(yaml)?;
+        let registry = crate::catalog::ValidatedRegistry::parse(yaml).map_err(io_error)?;
+        let catalog = Catalog::from_registry(&registry)?;
         if catalog.registry_version != m.registry_version {
             return Err(io_error("registry version mismatch"));
         }
@@ -137,8 +138,8 @@ impl Receiver {
                 Ok(())
             };
             if m.profile == "wheel-reference" {
-                let binding = BoundSource::new(
-                    yaml,
+                let binding = BoundSource::from_registry(
+                    &registry,
                     &m.registry_version,
                     "eit-source/1",
                     source,
