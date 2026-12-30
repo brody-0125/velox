@@ -42,7 +42,15 @@ pub fn build_otlp_span(
     Ok(span)
 }
 pub fn resource_spans(spans: Vec<Value>) -> Value {
-    json!({"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"velox-platform"}}]},"scopeSpans":[{"scope":{"name":"velox-metrics-exporter"},"spans":spans}]}]})
+    // Embedding spans in json! would serialize every owned Value into a new tree.
+    let mut body = json!({
+        "resourceSpans": [{
+            "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "velox-platform"}}]},
+            "scopeSpans": [{"scope": {"name": "velox-metrics-exporter"}}]
+        }]
+    });
+    body["resourceSpans"][0]["scopeSpans"][0]["spans"] = Value::Array(spans);
+    body
 }
 #[cfg(test)]
 mod tests {
@@ -64,5 +72,24 @@ mod tests {
         assert!(s.get("parentSpanId").is_none());
         assert!(s["startTimeUnixNano"].is_string());
         assert!(build_otlp_span(&ctx, "collect", 100, 99, None, "vehicle_speed", 3).is_err());
+    }
+
+    #[test]
+    fn resource_spans_preserves_nested_attributes_and_order() {
+        let spans = vec![
+            json!({"name": "first", "attributes": [{"key":"v", "value":{"intValue":"42"}}]}),
+            json!({"name": "second", "attributes": []}),
+        ];
+        let body = resource_spans(spans.clone());
+        let expected = json!({
+            "resourceSpans": [{
+                "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "velox-platform"}}]},
+                "scopeSpans": [{"scope": {"name": "velox-metrics-exporter"}, "spans": spans}]
+            }]
+        });
+        assert_eq!(
+            serde_json::to_vec(&body).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
     }
 }

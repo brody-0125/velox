@@ -199,8 +199,8 @@ fn envelope(body: Value, trusted: bool) -> Result<Vec<u8>, serde_json::Error> {
     )
 }
 pub(crate) fn span_from_event(event: &GuardedEvent) -> Result<Value, serde_json::Error> {
-    let e: Value = serde_json::from_slice(event.payload())?;
-    Ok(e["span"].clone())
+    let mut e: Value = serde_json::from_slice(event.payload())?;
+    Ok(e.get_mut("span").map_or(Value::Null, Value::take))
 }
 #[cfg(test)]
 mod tests {
